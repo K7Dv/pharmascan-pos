@@ -146,6 +146,12 @@ const I18N = {
         exportBackup: 'Export JSON Backup',
         importBackup: 'Restore JSON Backup',
         exportCsv: 'Export Inventory CSV',
+        backupNow: 'Backup Now',
+        restoreBackup: 'Restore Backup',
+        openBackupFolder: 'Open Folder',
+        backupFolderLabel: 'Daily automatic SQLite backups (keeps latest 30):',
+        restoreConfirmTitle: 'Restore SQLite Backup',
+        restoreConfirmMsg: 'Choose a .db backup to replace the current database. A safety pre-restore snapshot will be saved first.',
         resetDemo: 'Reset Demo Data',
         clearAll: 'Clear All Data',
         labelPreviewTitle: 'Shelf Label Preview',
@@ -267,6 +273,12 @@ const I18N = {
         exportBackup: 'Exporter Sauvegarde JSON',
         importBackup: 'Restaurer Sauvegarde JSON',
         exportCsv: 'Exporter Inventaire CSV',
+        backupNow: 'Sauvegarder',
+        restoreBackup: 'Restaurer Backup',
+        openBackupFolder: 'Ouvrir Dossier',
+        backupFolderLabel: 'Sauvegardes SQLite automatiques quotidiennes (30 dernières) :',
+        restoreConfirmTitle: 'Restaurer une sauvegarde SQLite',
+        restoreConfirmMsg: 'Choisissez un fichier .db pour remplacer la base actuelle. Une sauvegarde de sécurité sera créée avant.',
         resetDemo: 'Réinitialiser Démo',
         clearAll: 'Tout Effacer',
         labelPreviewTitle: 'Aperçu Étiquette Rayon',
@@ -388,6 +400,12 @@ const I18N = {
         exportBackup: 'تصدير نسخة JSON',
         importBackup: 'استعادة نسخة JSON',
         exportCsv: 'تصدير المخزون CSV',
+        backupNow: 'نسخ احتياطي الآن',
+        restoreBackup: 'استعادة نسخة',
+        openBackupFolder: 'فتح المجلد',
+        backupFolderLabel: 'نسخ SQLite يومية تلقائية (يحتفظ بآخر 30 ملفاً):',
+        restoreConfirmTitle: 'استعادة نسخة احتياطية SQLite',
+        restoreConfirmMsg: 'اختر ملف .db لاستبدال قاعدة البيانات الحالية. سيتم حفظ نسخة أمان تلقائياً قبل الاستعادة.',
         resetDemo: 'إعادة البيانات التجريبية',
         clearAll: 'مسح جميع البيانات',
         labelPreviewTitle: 'معاينة ملصق الرف',
@@ -538,51 +556,52 @@ const SAMPLE_WHOLESALER_CSV = `Code_Article;Designation;Prix_Gros;Marque;Categor
 6130007771234;Magnesium B6 30 Tabs;640;Upsa · 30 Tablets;OTC,Supplement;MAG-26K;2027-10-31;25`;
 
 // ============================================================================
-// 3. MODULAR STORAGE ADAPTER (Ready to swap to FastAPI + SQLite/Postgres)
+// 3. MODULAR STORAGE ADAPTER (Electron IPC -> node:sqlite in main process)
 // ============================================================================
 const STORAGE_KEYS = {
-    products: 'pharmascan_v2_products',
-    batches: 'pharmascan_v2_batches',
-    providerMappings: 'pharmascan_v2_mappings',
-    scanHistory: 'pharmascan_v2_history',
-    settings: 'pharmascan_v2_settings',
-    isDemoData: 'pharmascan_v2_demo',
+    products: 'products',
+    batches: 'batches',
+    providerMappings: 'providerMappings',
+    scanHistory: 'scanHistory',
+    settings: 'settings',
+    isDemoData: 'isDemoData',
 };
 
+function getPharmaApi() {
+    if (typeof window === 'undefined' || !window.pharmaAPI) {
+        throw new Error('Desktop database bridge (window.pharmaAPI) is unavailable.');
+    }
+    return window.pharmaAPI;
+}
+
 const StorageAdapter = {
-    load(key, fallback) {
-        try {
-            const raw = localStorage.getItem(key);
-            return raw ? JSON.parse(raw) : fallback;
-        } catch {
-            return fallback;
-        }
+    _queue: Promise.resolve(),
+    save(key, value, onError) {
+        const run = async () => {
+            const api = getPharmaApi();
+            if (key === STORAGE_KEYS.products) return await api.saveProducts(value);
+            if (key === STORAGE_KEYS.batches) return await api.saveBatches(value);
+            if (key === STORAGE_KEYS.providerMappings) return await api.saveProviderMappings(value);
+            if (key === STORAGE_KEYS.scanHistory) return await api.saveScanHistory(value);
+            if (key === STORAGE_KEYS.settings) return await api.saveSettings(value);
+            if (key === STORAGE_KEYS.isDemoData) return await api.setDemoFlag(Boolean(value));
+            return null;
+        };
+        this._queue = this._queue.then(run, run).catch((err) => {
+            console.error(`Failed to persist ${key}:`, err);
+            if (onError) onError(err);
+        });
+        return this._queue;
     },
-    save(key, value) {
-        try {
-            localStorage.setItem(key, JSON.stringify(value));
-        } catch {
-            // Ignore storage quota errors
-        }
-    },
-    loadAll() {
-        if (localStorage.getItem(STORAGE_KEYS.products) === null) {
-            return {
-                products: SEED_PRODUCTS,
-                batches: SEED_BATCHES,
-                providerMappings: [],
-                scanHistory: [],
-                settings: DEFAULT_SETTINGS,
-                isDemoData: true,
-            };
-        }
+    async loadAll() {
+        const data = await getPharmaApi().getAllState();
         return {
-            products: this.load(STORAGE_KEYS.products, []),
-            batches: this.load(STORAGE_KEYS.batches, []),
-            providerMappings: this.load(STORAGE_KEYS.providerMappings, []),
-            scanHistory: this.load(STORAGE_KEYS.scanHistory, []),
-            settings: { ...DEFAULT_SETTINGS, ...this.load(STORAGE_KEYS.settings, {}) },
-            isDemoData: this.load(STORAGE_KEYS.isDemoData, false),
+            products: Array.isArray(data.products) ? data.products : [],
+            batches: Array.isArray(data.batches) ? data.batches : [],
+            providerMappings: Array.isArray(data.providerMappings) ? data.providerMappings : [],
+            scanHistory: Array.isArray(data.scanHistory) ? data.scanHistory : [],
+            settings: { ...DEFAULT_SETTINGS, ...(data.settings || {}) },
+            isDemoData: Boolean(data.isDemoData),
         };
     },
 };
@@ -891,13 +910,17 @@ function getFormatBadgeStyle(format) {
 // 7. MAIN APPLICATION
 // ============================================================================
 export default function App() {
-    const initialState = useMemo(() => StorageAdapter.loadAll(), []);
-    const [products, setProducts] = useState(initialState.products);
-    const [batches, setBatches] = useState(initialState.batches);
-    const [providerMappings, setProviderMappings] = useState(initialState.providerMappings);
-    const [scanHistory, setScanHistory] = useState(initialState.scanHistory);
-    const [settings, setSettings] = useState(initialState.settings);
-    const [isDemoData, setIsDemoData] = useState(initialState.isDemoData);
+    const [products, setProducts] = useState([]);
+    const [batches, setBatches] = useState([]);
+    const [providerMappings, setProviderMappings] = useState([]);
+    const [scanHistory, setScanHistory] = useState([]);
+    const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+    const [isDemoData, setIsDemoData] = useState(false);
+    const [isHydrated, setIsHydrated] = useState(false);
+    const [loadError, setLoadError] = useState(null);
+    const [backupDir, setBackupDir] = useState('');
+    const [backupBusy, setBackupBusy] = useState(false);
+    const lastSavedRef = useRef({});
 
     const [activeView, setActiveView] = useState('scan');
     const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -937,23 +960,100 @@ export default function App() {
     const t = I18N[lang] || I18N.en;
     const isRtl = lang === 'ar';
 
-    // Persist to localStorage
-    useEffect(() => StorageAdapter.save(STORAGE_KEYS.products, products), [products]);
-    useEffect(() => StorageAdapter.save(STORAGE_KEYS.batches, batches), [batches]);
-    useEffect(() => StorageAdapter.save(STORAGE_KEYS.providerMappings, providerMappings), [providerMappings]);
-    useEffect(() => StorageAdapter.save(STORAGE_KEYS.scanHistory, scanHistory), [scanHistory]);
-    useEffect(() => StorageAdapter.save(STORAGE_KEYS.settings, settings), [settings]);
-    useEffect(() => StorageAdapter.save(STORAGE_KEYS.isDemoData, isDemoData), [isDemoData]);
+    const showToast = useCallback((msg, type = 'success') => {
+        setToast({ msg, type });
+        setTimeout(() => setToast(null), 3000);
+    }, []);
+
+    const applyDatabaseState = useCallback((data) => {
+        const nextSettings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
+        const nextProducts = Array.isArray(data.products) ? data.products : [];
+        const nextBatches = Array.isArray(data.batches) ? data.batches : [];
+        const nextMappings = Array.isArray(data.providerMappings) ? data.providerMappings : [];
+        const nextHistory = Array.isArray(data.scanHistory) ? data.scanHistory : [];
+        const nextDemo = Boolean(data.isDemoData);
+        lastSavedRef.current = {
+            products: nextProducts,
+            batches: nextBatches,
+            providerMappings: nextMappings,
+            scanHistory: nextHistory,
+            settings: nextSettings,
+            isDemoData: nextDemo,
+        };
+        setProducts(nextProducts);
+        setBatches(nextBatches);
+        setProviderMappings(nextMappings);
+        setScanHistory(nextHistory);
+        setSettings(nextSettings);
+        setIsDemoData(nextDemo);
+    }, []);
+
+    // Hydrate state from Electron main-process node:sqlite database
+    const hydrateFromDatabase = useCallback(async (isCancelled = () => false) => {
+        setLoadError(null);
+        try {
+            const data = await StorageAdapter.loadAll();
+            if (isCancelled()) return;
+            applyDatabaseState(data);
+            setIsHydrated(true);
+            try {
+                const dir = await getPharmaApi().getBackupDir();
+                if (!isCancelled() && dir) setBackupDir(dir);
+            } catch {
+                // Non-fatal
+            }
+        } catch (err) {
+            if (isCancelled()) return;
+            setLoadError(err?.message || 'Could not open local SQLite database.');
+        }
+    }, [applyDatabaseState]);
+
+    useEffect(() => {
+        let cancelled = false;
+        hydrateFromDatabase(() => cancelled);
+        return () => { cancelled = true; };
+    }, [hydrateFromDatabase]);
+
+    const handleSaveError = useCallback(() => {
+        showToast('Failed to save changes to local SQLite database', 'error');
+    }, [showToast]);
+
+    // Persist changes to SQLite via ordered FIFO IPC queue
+    useEffect(() => {
+        if (!isHydrated || lastSavedRef.current.products === products) return;
+        lastSavedRef.current.products = products;
+        StorageAdapter.save(STORAGE_KEYS.products, products, handleSaveError);
+    }, [isHydrated, products, handleSaveError]);
+    useEffect(() => {
+        if (!isHydrated || lastSavedRef.current.batches === batches) return;
+        lastSavedRef.current.batches = batches;
+        StorageAdapter.save(STORAGE_KEYS.batches, batches, handleSaveError);
+    }, [isHydrated, batches, handleSaveError]);
+    useEffect(() => {
+        if (!isHydrated || lastSavedRef.current.providerMappings === providerMappings) return;
+        lastSavedRef.current.providerMappings = providerMappings;
+        StorageAdapter.save(STORAGE_KEYS.providerMappings, providerMappings, handleSaveError);
+    }, [isHydrated, providerMappings, handleSaveError]);
+    useEffect(() => {
+        if (!isHydrated || lastSavedRef.current.scanHistory === scanHistory) return;
+        lastSavedRef.current.scanHistory = scanHistory;
+        StorageAdapter.save(STORAGE_KEYS.scanHistory, scanHistory, handleSaveError);
+    }, [isHydrated, scanHistory, handleSaveError]);
+    useEffect(() => {
+        if (!isHydrated || lastSavedRef.current.settings === settings) return;
+        lastSavedRef.current.settings = settings;
+        StorageAdapter.save(STORAGE_KEYS.settings, settings, handleSaveError);
+    }, [isHydrated, settings, handleSaveError]);
+    useEffect(() => {
+        if (!isHydrated || lastSavedRef.current.isDemoData === isDemoData) return;
+        lastSavedRef.current.isDemoData = isDemoData;
+        StorageAdapter.save(STORAGE_KEYS.isDemoData, isDemoData, handleSaveError);
+    }, [isHydrated, isDemoData, handleSaveError]);
 
     useEffect(() => {
         document.documentElement.dir = isRtl ? 'rtl' : 'ltr';
         document.documentElement.lang = lang;
     }, [isRtl, lang]);
-
-    const showToast = useCallback((msg, type = 'success') => {
-        setToast({ msg, type });
-        setTimeout(() => setToast(null), 3000);
-    }, []);
 
     const findProductByParsed = useCallback(
         (parsed) => {
@@ -1287,76 +1387,82 @@ export default function App() {
         return { newCount, updateCount, customPreserved, invalidCount, ready: true };
     }, [csvData, colMapping, products]);
 
-    const executeCsvImport = () => {
+    const executeCsvImport = async () => {
         if (!dryRunSummary.ready || !csvData) return;
-        const nextProducts = [...products];
-        const nextBatches = [...batches];
-        csvData.rows.forEach((row) => {
+        const rows = csvData.rows.map((row) => {
             const code = (row[Number(colMapping.code)] || '').trim();
             const name = (row[Number(colMapping.name)] || '').trim();
-            const price = Number((row[Number(colMapping.price)] || '').replace(',', '.').trim());
-            if (!code || !name || Number.isNaN(price)) return;
+            const price = (row[Number(colMapping.price)] || '').trim();
             const brand = colMapping.brand !== '' ? (row[Number(colMapping.brand)] || '').trim() : '';
             const rawTags = colMapping.tags !== '' ? (row[Number(colMapping.tags)] || '').trim() : '';
             const lot = colMapping.lot !== '' ? (row[Number(colMapping.lot)] || '').trim() : '';
             const expiry = colMapping.expiry !== '' ? (row[Number(colMapping.expiry)] || '').trim() : '';
-            const stockVal = colMapping.stock !== '' ? Number((row[Number(colMapping.stock)] || '0').trim()) : 0;
-
-            const idx = nextProducts.findIndex((p) => p.code.toLowerCase() === code.toLowerCase() || (p.altCodes || []).includes(code));
-            if (idx >= 0) {
-                const existing = nextProducts[idx];
-                nextProducts[idx] = {
-                    ...existing,
-                    providerPrice: price,
-                    name: updateExistingNames ? name : existing.name,
-                    updatedAt: new Date().toISOString(),
-                };
-                if (lot || expiry) {
-                    if (!nextBatches.some((b) => b.productId === existing.id && b.lot === lot && lot !== '')) {
-                        nextBatches.push({
-                            id: `b-imp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                            productId: existing.id,
-                            lot,
-                            expiry,
-                            serial: '',
-                            qty: Number.isNaN(stockVal) ? 0 : stockVal,
-                        });
-                    }
-                }
-            } else {
-                const newId = `p-imp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-                const parsed = parseScannedCode(code);
-                nextProducts.push({
-                    id: newId,
-                    code,
-                    altCodes: parsed.altCodes || [],
-                    format: parsed.format,
-                    name,
-                    brand,
-                    tags: rawTags ? rawTags.split(/[,|]/).map((s) => s.trim()).filter(Boolean) : [],
-                    providerPrice: price,
-                    customPrice: null,
-                    stock: Number.isNaN(stockVal) ? 0 : stockVal,
-                    source: 'provider',
-                    notes: '',
-                    updatedAt: new Date().toISOString(),
-                });
-                if (lot || expiry) {
-                    nextBatches.push({
-                        id: `b-imp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                        productId: newId,
-                        lot,
-                        expiry,
-                        serial: '',
-                        qty: Number.isNaN(stockVal) ? 0 : stockVal,
-                    });
-                }
-            }
+            const stockVal = colMapping.stock !== '' ? (row[Number(colMapping.stock)] || '0').trim() : '0';
+            const parsed = code ? parseScannedCode(code) : { format: 'Manual', altCodes: [] };
+            return {
+                code,
+                name,
+                providerPrice: price,
+                brand,
+                tags: rawTags ? rawTags.split(/[,|]/).map((s) => s.trim()).filter(Boolean) : [],
+                lot,
+                expiry,
+                stock: stockVal,
+                format: parsed.format,
+                altCodes: parsed.altCodes || [],
+            };
         });
-        setProducts(nextProducts);
-        setBatches(nextBatches);
-        setIsDemoData(false);
-        showToast(t.importSuccess);
+        try {
+            const res = await getPharmaApi().importProductsUpsert(rows, { updateExistingNames });
+            if (res?.state) applyDatabaseState(res.state);
+            showToast(t.importSuccess);
+        } catch (err) {
+            console.error('CSV import failed:', err);
+            showToast(err?.message || 'Import failed', 'error');
+        }
+    };
+
+    const handleBackupNow = async () => {
+        if (backupBusy) return;
+        setBackupBusy(true);
+        try {
+            const res = await getPharmaApi().backupNow();
+            if (res?.fileName) {
+                showToast(`Backup saved: ${res.fileName}`);
+            }
+        } catch (err) {
+            console.error('Backup failed:', err);
+            showToast(err?.message || 'Backup failed', 'error');
+        } finally {
+            setBackupBusy(false);
+        }
+    };
+
+    const handleRestoreBackup = () => {
+        setConfirmDialog({
+            title: t.restoreConfirmTitle,
+            message: t.restoreConfirmMsg,
+            danger: false,
+            onConfirm: async () => {
+                setConfirmDialog(null);
+                setBackupBusy(true);
+                try {
+                    const res = await getPharmaApi().restoreBackup();
+                    if (res?.canceled) return;
+                    if (res?.ok && res.state) {
+                        applyDatabaseState(res.state);
+                        setActiveProductId(null);
+                        setLastParsedScan(null);
+                        showToast(`Restored from ${res.restoredFrom}`);
+                    }
+                } catch (err) {
+                    console.error('Restore failed:', err);
+                    showToast(err?.message || 'Restore failed', 'error');
+                } finally {
+                    setBackupBusy(false);
+                }
+            },
+        });
     };
 
     const downloadFile = (content, filename, mime) => {
@@ -1399,6 +1505,32 @@ export default function App() {
     ];
 
     const currentNav = navItems.find((n) => n.id === activeView) || navItems[0];
+
+    if (!isHydrated) {
+        return (
+            <div className="min-h-screen flex items-center justify-center bg-[#F6F8FA] text-[#0F172A] p-6">
+                <div className="bg-white border border-[#E2E8F0] rounded-2xl p-8 max-w-sm w-full text-center shadow-sm space-y-4">
+                    <div className="w-12 h-12 rounded-xl bg-teal-50 text-[#0F766E] border border-teal-100 flex items-center justify-center mx-auto">
+                        {loadError ? <AlertTriangle className="w-6 h-6 text-rose-600" /> : <ScanBarcode className="w-6 h-6 animate-pulse" />}
+                    </div>
+                    {loadError ? (
+                        <>
+                            <h2 className="text-base font-bold text-[#0F172A]">Local Database Error</h2>
+                            <p className="text-xs text-[#475569] leading-relaxed">{loadError}</p>
+                            <button
+                                onClick={() => hydrateFromDatabase()}
+                                className="px-4 py-2 rounded-xl bg-[#0F766E] hover:bg-[#0D5D56] text-white text-xs font-bold shadow-xs transition-colors"
+                            >
+                                Retry
+                            </button>
+                        </>
+                    ) : (
+                        <p className="text-sm font-semibold text-[#475569]">Loading local pharmacy database…</p>
+                    )}
+                </div>
+            </div>
+        );
+    }
 
     return (
         <div className="min-h-screen flex bg-[#F6F8FA] text-[#0F172A] font-sans antialiased selection:bg-teal-100 selection:text-teal-900">
@@ -2456,6 +2588,38 @@ export default function App() {
 
                             <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-xs space-y-4">
                                 <h2 className="text-base font-bold text-[#0F172A]">{t.dataPortability}</h2>
+                                <div className="p-4 rounded-xl bg-slate-50 border border-[#E2E8F0] space-y-3">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div className="text-xs text-slate-600">
+                                            <span className="font-semibold text-[#0F172A]">{t.backupFolderLabel}</span>{' '}
+                                            {backupDir && <span className="font-mono text-[11px] text-slate-500 break-all">{backupDir}</span>}
+                                        </div>
+                                        {backupDir && (
+                                            <button
+                                                onClick={() => getPharmaApi().openBackupDir()}
+                                                className="text-[11px] font-bold text-[#0F766E] hover:underline"
+                                            >
+                                                {t.openBackupFolder}
+                                            </button>
+                                        )}
+                                    </div>
+                                    <div className="flex flex-wrap gap-2.5">
+                                        <button
+                                            disabled={backupBusy}
+                                            onClick={handleBackupNow}
+                                            className="px-4 py-2 rounded-xl bg-[#0F766E] hover:bg-[#0D5D56] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-2 shadow-xs transition-colors"
+                                        >
+                                            <ShieldCheck className="w-4 h-4" /> {t.backupNow}
+                                        </button>
+                                        <button
+                                            disabled={backupBusy}
+                                            onClick={handleRestoreBackup}
+                                            className="px-4 py-2 rounded-xl bg-white hover:bg-slate-50 disabled:opacity-50 border border-[#E2E8F0] text-slate-700 text-xs font-bold inline-flex items-center gap-2 transition-colors"
+                                        >
+                                            <RotateCcw className="w-4 h-4" /> {t.restoreBackup}
+                                        </button>
+                                    </div>
+                                </div>
                                 <div className="flex flex-wrap gap-3">
                                     <button onClick={exportFullBackup} className="px-4 py-2.5 rounded-xl bg-[#0F766E] hover:bg-[#0D5D56] text-white text-xs font-bold inline-flex items-center gap-2 shadow-xs">
                                         <Download className="w-4 h-4" /> {t.exportBackup}

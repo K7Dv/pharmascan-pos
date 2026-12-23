@@ -1,0 +1,22 @@
+appId: com.pharmascan.pos
+productName: PharmaScan POS
+copyright: Copyright © 2026 PharmaScan POS
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**/*
+  - package.json
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: build/icon.ico
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: PharmaScan POS
+  deleteAppDataOnUninstall: false

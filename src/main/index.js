@@ -1,0 +1,216 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { app, BrowserWindow, dialog, ipcMain, session, shell } from 'electron';
+import {
+  createBackup,
+  DEFAULT_MAX_BACKUPS,
+  formatDateStamp,
+  listBackups,
+  restoreFromBackup,
+} from './backup.js';
+import { createDatabaseController } from './database.js';
+
+let mainWindow = null;
+let dbController = null;
+let dailyBackupTimer = null;
+
+function getBackupDir() {
+  return path.join(app.getPath('documents'), 'PharmaScan_Backups');
+}
+
+async function runDailyBackupIfNeeded() {
+  if (!dbController) return;
+  try {
+    const today = formatDateStamp(new Date());
+    const backupDir = getBackupDir();
+    const lastDate = dbController.getLastAutoBackupDate();
+    if (lastDate === today && fs.existsSync(path.join(backupDir, `pharmascan-${today}.db`))) {
+      return;
+    }
+    const result = await createBackup(dbController.getDb(), backupDir, {
+      prefix: 'pharmascan',
+      includeTime: false,
+      skipIfExists: true,
+      maxKeep: DEFAULT_MAX_BACKUPS,
+    });
+    if (result.ok) {
+      dbController.setLastAutoBackupDate(today);
+    }
+  } catch (err) {
+    console.error('[PharmaScan] Daily auto-backup failed:', err);
+  }
+}
+
+function registerIpcHandlers() {
+  ipcMain.handle('pharma:state:getAll', () => dbController.getAllState());
+
+  ipcMain.handle('pharma:products:list', () => dbController.listProducts());
+  ipcMain.handle('pharma:products:save', (_e, items) => dbController.saveProducts(items));
+  ipcMain.handle('pharma:products:upsert', (_e, product) => dbController.upsertProduct(product));
+  ipcMain.handle('pharma:products:delete', (_e, id) => dbController.deleteProduct(id));
+  ipcMain.handle('pharma:products:importUpsert', (_e, rows, options) =>
+    dbController.importProductsUpsert(rows, options || {})
+  );
+
+  ipcMain.handle('pharma:batches:list', () => dbController.listBatches());
+  ipcMain.handle('pharma:batches:save', (_e, items) => dbController.saveBatches(items));
+
+  ipcMain.handle('pharma:mappings:list', () => dbController.listProviderMappings());
+  ipcMain.handle('pharma:mappings:save', (_e, items) => dbController.saveProviderMappings(items));
+
+  ipcMain.handle('pharma:sales:list', () => dbController.listSales());
+  ipcMain.handle('pharma:sales:create', (_e, sale, items) => dbController.createSale(sale, items));
+
+  ipcMain.handle('pharma:history:list', () => dbController.listScanHistory());
+  ipcMain.handle('pharma:history:save', (_e, items) => dbController.saveScanHistory(items));
+
+  ipcMain.handle('pharma:settings:get', () => dbController.getSettings());
+  ipcMain.handle('pharma:settings:save', (_e, settings) => dbController.saveSettings(settings));
+  ipcMain.handle('pharma:meta:setDemo', (_e, isDemoData) => ({
+    isDemoData: dbController.setDemoFlag(isDemoData),
+  }));
+
+  ipcMain.handle('pharma:backup:dir', () => getBackupDir());
+  ipcMain.handle('pharma:backup:list', () => listBackups(getBackupDir()));
+  ipcMain.handle('pharma:backup:openDir', async () => {
+    const dir = getBackupDir();
+    fs.mkdirSync(dir, { recursive: true });
+    return await shell.openPath(dir);
+  });
+  ipcMain.handle('pharma:backup:now', async () => {
+    return await createBackup(dbController.getDb(), getBackupDir(), {
+      prefix: 'pharmascan-manual',
+      includeTime: true,
+      maxKeep: DEFAULT_MAX_BACKUPS,
+    });
+  });
+  ipcMain.handle('pharma:backup:restore', async (_e, explicitPath) => {
+    let sourcePath = typeof explicitPath === 'string' && explicitPath.trim() ? explicitPath.trim() : '';
+    if (!sourcePath) {
+      const backupDir = getBackupDir();
+      fs.mkdirSync(backupDir, { recursive: true });
+      const selection = await dialog.showOpenDialog(mainWindow, {
+        title: 'Restore PharmaScan SQLite Backup',
+        defaultPath: backupDir,
+        properties: ['openFile'],
+        filters: [
+          { name: 'SQLite Database', extensions: ['db', 'sqlite', 'sqlite3'] },
+          { name: 'All Files', extensions: ['*'] },
+        ],
+      });
+      if (selection.canceled || !selection.filePaths[0]) {
+        return { ok: false, canceled: true };
+      }
+      sourcePath = selection.filePaths[0];
+    }
+
+    return await restoreFromBackup({
+      sourcePath,
+      dbPath: dbController.dbPath,
+      backupDir: getBackupDir(),
+      getDb: () => dbController.getDb(),
+      closeDb: () => dbController.close(),
+      reopenDb: () => dbController.open(),
+      getAllState: () => dbController.getAllState(),
+      maxKeep: DEFAULT_MAX_BACKUPS,
+    });
+  });
+}
+
+function createWindow() {
+  const iconPath = path.join(__dirname, '../../build/icon.ico');
+  mainWindow = new BrowserWindow({
+    width: 1360,
+    height: 860,
+    minWidth: 1024,
+    minHeight: 680,
+    show: false,
+    autoHideMenuBar: true,
+    backgroundColor: '#F6F8FA',
+    ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  mainWindow.on('ready-to-show', () => {
+    mainWindow?.show();
+  });
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+
+  const devServerUrl = process.env.ELECTRON_RENDERER_URL;
+  if (devServerUrl) {
+    mainWindow.loadURL(devServerUrl);
+  } else {
+    mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
+  }
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
+
+  app.whenReady().then(async () => {
+    const dbPath = path.join(app.getPath('userData'), 'pharmascan.db');
+    dbController = createDatabaseController({ dbPath, isPackaged: app.isPackaged });
+    dbController.open();
+
+    registerIpcHandlers();
+    const devServerUrl = process.env.ELECTRON_RENDERER_URL;
+  if (!devServerUrl) {
+    session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+      callback({
+        responseHeaders: {
+          ...details.responseHeaders,
+          'Content-Security-Policy': [
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:;",
+          ],
+        },
+      });
+    });
+  }
+
+  createWindow();
+
+    await runDailyBackupIfNeeded();
+    dailyBackupTimer = setInterval(() => {
+      runDailyBackupIfNeeded();
+    }, 60 * 60 * 1000);
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createWindow();
+      }
+    });
+  });
+
+  app.on('before-quit', () => {
+    if (dailyBackupTimer) {
+      clearInterval(dailyBackupTimer);
+      dailyBackupTimer = null;
+    }
+    if (dbController) {
+      dbController.close();
+      dbController = null;
+    }
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') {
+      app.quit();
+    }
+  });
+}
