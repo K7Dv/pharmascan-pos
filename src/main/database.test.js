@@ -289,4 +289,84 @@ describe('node:sqlite database controller', () => {
     fs.writeFileSync(badFile, 'not a sqlite database');
     expect(() => validateBackupFile(badFile)).toThrow();
   });
+
+  it('migrates legacy sales table and executes completeSale with FEFO batch deduction', async () => {
+    const { DatabaseSync } = await import('node:sqlite');
+    const legacyDbPath = path.join(tmpDir, 'legacy', 'pharmascan.db');
+    fs.mkdirSync(path.dirname(legacyDbPath), { recursive: true });
+    const legacyDb = new DatabaseSync(legacyDbPath);
+    legacyDb.exec(`
+      CREATE TABLE sales (
+        id TEXT PRIMARY KEY,
+        created_at TEXT NOT NULL,
+        total REAL NOT NULL DEFAULT 0,
+        payment_method TEXT NOT NULL DEFAULT 'cash',
+        note TEXT NOT NULL DEFAULT ''
+      );
+    `);
+    legacyDb.close();
+
+    controller = createDatabaseController({ dbPath: legacyDbPath, isPackaged: true });
+    const db = controller.open();
+    const saleCols = new Set(db.prepare('PRAGMA table_info(sales);').all().map((c) => c.name));
+    expect(saleCols.has('cash_given')).toBe(true);
+    expect(saleCols.has('change_due')).toBe(true);
+
+    // Seed product with 3 batches: empty expiry (last), 2028-02 (second), 2027-01 (first)
+    controller.upsertProduct({ id: 'p-fefo', code: '3400930000999', name: 'FEFO Drug', providerPrice: 100, stock: 10 });
+    controller.saveBatches([
+      { id: 'b-null', productId: 'p-fefo', lot: 'NO-EXP', expiry: '', qty: 5 },
+      { id: 'b-late', productId: 'p-fefo', lot: 'LATE', expiry: '2028-02-28', qty: 3 },
+      { id: 'b-early', productId: 'p-fefo', lot: 'EARLY', expiry: '2027-01-31', qty: 2 },
+    ]);
+
+    // Also add a product with zero batches and zero stock -> sale must still succeed
+    controller.upsertProduct({ id: 'p-nobatch', code: '6130001112223', name: 'No Batch Item', providerPrice: 50, stock: 0 });
+
+    // Sell 4 units of p-fefo (2 from EARLY -> 0, 2 from LATE -> 1, NO-EXP untouched at 5)
+    // and 2 units of p-nobatch (must succeed and clamp stock at 0)
+    const res = controller.completeSale({
+      items: [
+        { productId: 'p-fefo', code: '3400930000999', name: 'FEFO Drug', unitPrice: 100, qty: 4 },
+        { productId: 'p-nobatch', code: '6130001112223', name: 'No Batch Item', unitPrice: 50, qty: 2 },
+      ],
+      totalAmount: 500,
+      cashGiven: 1000,
+      changeDue: 500,
+    });
+
+    expect(res.sale.total).toBe(500);
+    expect(res.sale.cashGiven).toBe(1000);
+    expect(res.sale.changeDue).toBe(500);
+    expect(res.sale.items).toHaveLength(2);
+    expect(res.sale.items[0].batchId).toBe('b-early');
+
+    const batchesAfter = Object.fromEntries(controller.listBatches().map((b) => [b.id, b.qty]));
+    expect(batchesAfter['b-early']).toBe(0);
+    expect(batchesAfter['b-late']).toBe(1);
+    expect(batchesAfter['b-null']).toBe(5);
+
+    expect(controller.listProducts().find((p) => p.id === 'p-fefo').stock).toBe(6);
+    expect(controller.listProducts().find((p) => p.id === 'p-nobatch').stock).toBe(0);
+
+    // Sale logged in scan_history
+    const history = controller.listScanHistory();
+    expect(history[0].format).toBe('Sale');
+    expect(history[0].price).toBe(500);
+
+    // Deducting remaining 6 units depletes LATE (1) then NO-EXP (5) -> both 0
+    controller.completeSale({
+      items: [{ productId: 'p-fefo', code: '3400930000999', name: 'FEFO Drug', unitPrice: 100, qty: 8 }],
+      totalAmount: 800,
+      cashGiven: 800,
+      changeDue: 0,
+    });
+    const batchesDepleted = Object.fromEntries(controller.listBatches().map((b) => [b.id, b.qty]));
+    expect(batchesDepleted['b-early']).toBe(0);
+    expect(batchesDepleted['b-late']).toBe(0);
+    expect(batchesDepleted['b-null']).toBe(0);
+    expect(controller.listProducts().find((p) => p.id === 'p-fefo').stock).toBe(0);
+    expect(controller.listSales(1)).toHaveLength(1);
+    expect(controller.listSales(10)).toHaveLength(2);
+  });
 });

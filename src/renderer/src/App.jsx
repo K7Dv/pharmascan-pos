@@ -29,7 +29,14 @@ import {
     Tag,
     ArrowRight,
     Sliders,
+    ShoppingBag,
 } from 'lucide-react';
+import {
+    extractSpreadsheetCell,
+    normalizeExcelDate,
+    normalizeNumericValue,
+    parseSpreadsheetBuffer,
+} from './spreadsheetImport.js';
 
 // ============================================================================
 // 1. TRILINGUAL LOCALIZATION (EN | FR | AR with RTL support)
@@ -109,12 +116,27 @@ const I18N = {
         colExpiry: 'Nearest Expiry',
         colActions: 'Actions',
         noProductsFound: 'No products match your search or filter.',
-        importTitle: 'Supplier CSV Import',
-        importSub: 'Upload any wholesaler CSV/TSV file. Map columns once and save per supplier.',
-        step1: '1. Upload CSV',
+        importTitle: 'Supplier Excel / CSV Import',
+        importSub: 'Upload any wholesaler Excel (.xlsx, .xls) or CSV/TSV file. Map columns once and save per supplier.',
+        step1: '1. Upload File',
         step2: '2. Map Columns',
         step3: '3. Dry-Run & Import',
-        dropCsv: 'Drop a wholesaler CSV/TSV file here, or click to browse',
+        dropCsv: 'Drop a wholesaler Excel (.xlsx, .xls) or CSV file here, or click to browse',
+        sheetLabel: 'Sheet',
+        basketTitle: 'Counter Basket',
+        basketEmpty: 'Scan a box or click "Add to Basket" to start a sale.',
+        autoAddToggle: 'Auto-add scans to basket',
+        addToBasket: 'Add to Basket',
+        basketTotal: 'Total',
+        cashGiven: 'Cash Given',
+        cashPlaceholder: '0',
+        exactCash: 'Exact',
+        changeDue: 'Change Due',
+        remainingDue: 'Remaining',
+        confirmSale: 'Confirm Sale',
+        clearBasket: 'Clear Basket',
+        saleConfirmed: 'Sale recorded',
+        itemsLabel: 'items',
         loadSampleCsv: 'Load Sample Wholesaler CSV',
         downloadSampleCsv: 'Download Sample',
         previewRows: 'Live Preview (First 5 Rows)',
@@ -232,12 +254,27 @@ const I18N = {
         colExpiry: 'Prochaine Exp.',
         colActions: 'Actions',
         noProductsFound: 'Aucun produit ne correspond à votre recherche.',
-        importTitle: 'Import CSV Fournisseur',
-        importSub: 'Importez n\'importe quel fichier CSV/TSV grossiste. Sauvegardez le profil par fournisseur.',
-        step1: '1. Fichier CSV',
+        importTitle: 'Import Excel / CSV Fournisseur',
+        importSub: 'Importez n\'importe quel fichier Excel (.xlsx, .xls) ou CSV/TSV grossiste. Sauvegardez le profil par fournisseur.',
+        step1: '1. Fichier',
         step2: '2. Colonnes',
         step3: '3. Aperçu & Import',
-        dropCsv: 'Glissez-déposez un fichier CSV/TSV ici, ou cliquez pour parcourir',
+        dropCsv: 'Glissez-déposez un fichier Excel (.xlsx, .xls) ou CSV ici, ou cliquez pour parcourir',
+        sheetLabel: 'Feuille',
+        basketTitle: 'Panier Comptoir',
+        basketEmpty: 'Scannez une boîte ou cliquez sur « Ajouter au panier » pour démarrer une vente.',
+        autoAddToggle: 'Ajouter auto au panier',
+        addToBasket: 'Ajouter au panier',
+        basketTotal: 'Total',
+        cashGiven: 'Montant reçu',
+        cashPlaceholder: '0',
+        exactCash: 'Exact',
+        changeDue: 'Monnaie à rendre',
+        remainingDue: 'Reste à payer',
+        confirmSale: 'Confirmer la vente',
+        clearBasket: 'Vider le panier',
+        saleConfirmed: 'Vente enregistrée',
+        itemsLabel: 'articles',
         loadSampleCsv: 'Charger CSV Grossiste Démo',
         downloadSampleCsv: 'Télécharger Modèle',
         previewRows: 'Aperçu en Direct (5 premières lignes)',
@@ -355,12 +392,27 @@ const I18N = {
         colExpiry: 'أقرب صلاحية',
         colActions: 'إجراءات',
         noProductsFound: 'لا توجد منتجات مطابقة للبحث أو الفلتر.',
-        importTitle: 'استيراد ملفات الموردين (CSV)',
-        importSub: 'ارفع أي ملف CSV/TSV من أي موزع، اربط الأعمدة مرة واحدة واحفظ الملف لكل مورد.',
+        importTitle: 'استيراد ملفات الموردين (Excel / CSV)',
+        importSub: 'ارفع أي ملف Excel (.xlsx, .xls) أو CSV/TSV من أي موزع، اربط الأعمدة مرة واحدة واحفظ الملف لكل مورد.',
         step1: '1. رفع الملف',
         step2: '2. ربط الأعمدة',
         step3: '3. المعاينة والاستيراد',
-        dropCsv: 'اسحب وأفلت ملف CSV/TSV هنا، أو انقر للاختيار',
+        dropCsv: 'اسحب وأفلت ملف Excel (.xlsx, .xls) أو CSV هنا، أو انقر للاختيار',
+        sheetLabel: 'الورقة',
+        basketTitle: 'سلة البيع',
+        basketEmpty: 'امسح علبة أو اضغط «إضافة إلى السلة» لبدء البيع.',
+        autoAddToggle: 'إضافة المسح تلقائياً للسلة',
+        addToBasket: 'إضافة إلى السلة',
+        basketTotal: 'الإجمالي',
+        cashGiven: 'المبلغ المدفوع',
+        cashPlaceholder: '0',
+        exactCash: 'المبلغ بالضبط',
+        changeDue: 'الباقي للزبون',
+        remainingDue: 'المتبقي',
+        confirmSale: 'تأكيد البيع',
+        clearBasket: 'إفراغ السلة',
+        saleConfirmed: 'تم تسجيل البيع',
+        itemsLabel: 'عناصر',
         loadSampleCsv: 'تحميل ملف موزع تجريبي',
         downloadSampleCsv: 'تنزيل نموذج',
         previewRows: 'معاينة مباشرة (أول 5 صفوف)',
@@ -926,9 +978,18 @@ export default function App() {
     const [invTagFilter, setInvTagFilter] = useState('');
     const [invStatusFilter, setInvStatusFilter] = useState('all');
 
+    // Counter Basket & Change Calculator state
+    const [basket, setBasket] = useState([]);
+    const [autoAddToBasket, setAutoAddToBasket] = useState(true);
+    const [basketOpen, setBasketOpen] = useState(true);
+    const [cashGiven, setCashGiven] = useState('');
+    const [saleBusy, setSaleBusy] = useState(false);
+
     // Import state
     const [csvRawName, setCsvRawName] = useState('');
     const [csvData, setCsvData] = useState(null);
+    const [excelBuffer, setExcelBuffer] = useState(null);
+    const [isDraggingImport, setIsDraggingImport] = useState(false);
     const [colMapping, setColMapping] = useState({ code: '', name: '', price: '', brand: '', tags: '', lot: '', expiry: '', stock: '' });
     const [supplierProfileName, setSupplierProfileName] = useState('');
     const [updateExistingNames, setUpdateExistingNames] = useState(false);
@@ -1043,6 +1104,89 @@ export default function App() {
         [products]
     );
 
+    const addToBasket = useCallback((product) => {
+        if (!product) return;
+        const unitPrice = getFinalPrice(product);
+        setBasket((prev) => {
+            const idx = prev.findIndex((it) => it.productId === product.id);
+            if (idx >= 0) {
+                return prev.map((it, i) => (i === idx ? { ...it, unitPrice, qty: it.qty + 1 } : it));
+            }
+            return [
+                ...prev,
+                {
+                    productId: product.id,
+                    code: product.code,
+                    name: product.name,
+                    unitPrice,
+                    qty: 1,
+                },
+            ];
+        });
+    }, []);
+
+    const updateBasketQty = useCallback((productId, delta) => {
+        setBasket((prev) =>
+            prev
+                .map((it) => (it.productId === productId ? { ...it, qty: it.qty + delta } : it))
+                .filter((it) => it.qty > 0)
+        );
+    }, []);
+
+    const removeBasketItem = useCallback((productId) => {
+        setBasket((prev) => prev.filter((it) => it.productId !== productId));
+    }, []);
+
+    const clearBasket = useCallback(() => {
+        setBasket([]);
+        setCashGiven('');
+    }, []);
+
+    const basketTotal = useMemo(
+        () => basket.reduce((sum, it) => sum + Number(it.unitPrice || 0) * Number(it.qty || 0), 0),
+        [basket]
+    );
+    const basketUnitCount = useMemo(
+        () => basket.reduce((sum, it) => sum + Number(it.qty || 0), 0),
+        [basket]
+    );
+    const cashGivenNum = cashGiven === '' ? 0 : Math.max(0, Number(cashGiven) || 0);
+    const hasCashEntered = cashGiven !== '' && cashGivenNum > 0;
+    const changeDue = cashGivenNum >= basketTotal && basketTotal > 0 ? cashGivenNum - basketTotal : 0;
+    const remainingDue = hasCashEntered && cashGivenNum < basketTotal ? basketTotal - cashGivenNum : 0;
+
+    const handleConfirmSale = async () => {
+        if (basket.length === 0 || saleBusy) return;
+        setSaleBusy(true);
+        try {
+            const payload = {
+                items: basket.map((it) => ({
+                    productId: it.productId,
+                    code: it.code,
+                    name: it.name,
+                    unitPrice: Number(it.unitPrice || 0),
+                    qty: Number(it.qty || 0),
+                })),
+                totalAmount: basketTotal,
+                cashGiven: cashGiven === '' ? null : cashGivenNum,
+                changeDue: cashGiven === '' ? null : Math.max(0, cashGivenNum - basketTotal),
+            };
+            const res = await getPharmaApi().completeSale(payload);
+            if (res?.state) applyDatabaseState(res.state);
+            setBasket([]);
+            setCashGiven('');
+            playAudioTone('ok', settings.audioEnabled);
+            showToast(`${t.saleConfirmed} — ${formatPrice(basketTotal, settings.currency)}`);
+            document.activeElement?.blur?.();
+            setInputFocused(false);
+        } catch (err) {
+            console.error('Complete sale failed:', err);
+            showToast(err?.message || 'Could not complete sale', 'error');
+        } finally {
+            setSaleBusy(false);
+        }
+    };
+
     const handleScan = useCallback(
         (rawString) => {
             const parsed = parseScannedCode(rawString);
@@ -1055,6 +1199,9 @@ export default function App() {
                 setActiveView('scan');
                 setManualQuery('');
                 setShowDropdown(false);
+                if (autoAddToBasket) {
+                    addToBasket(found);
+                }
 
                 const prodBatches = batches.filter((b) => b.productId === found.id);
                 const expiryToCheck = parsed.expiry || (prodBatches[0] && prodBatches[0].expiry) || '';
@@ -1078,7 +1225,7 @@ export default function App() {
                 setQuickAddModal({ parsed });
             }
         },
-        [findProductByParsed, batches, settings.nearExpiryDays, settings.audioEnabled]
+        [findProductByParsed, batches, settings.nearExpiryDays, settings.audioEnabled, autoAddToBasket, addToBasket]
     );
 
     // Global HID Scanner Listener + Keyboard Shortcuts
@@ -1089,6 +1236,10 @@ export default function App() {
 
     useEffect(() => {
         const onKeyDown = (e) => {
+            const activeTag = document.activeElement?.tagName;
+            if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') {
+                return;
+            }
             if (activeView === 'scan' && !anyModalOpen && !inputFocused && !showInlineTag) {
                 if (e.key === '/') {
                     e.preventDefault();
@@ -1321,13 +1472,10 @@ export default function App() {
         });
     }, [products, batches, invSearch, invTagFilter, invStatusFilter, settings.nearExpiryDays]);
 
-    // CSV Import Logic
-    const loadCsvText = (text, fileName) => {
-        const parsed = parseCsvRobust(text);
-        setCsvData(parsed);
-        setCsvRawName(fileName);
+    // Supplier Excel (.xlsx / .xls) & CSV/TSV Import Logic
+    const autoMapHeaders = (headers) => {
         const findIdx = (patterns) => {
-            const idx = parsed.headers.findIndex((h) => patterns.some((pt) => h.toLowerCase().includes(pt)));
+            const idx = headers.findIndex((h) => patterns.some((pt) => h.toLowerCase().includes(pt)));
             return idx >= 0 ? String(idx) : '';
         };
         setColMapping({
@@ -1342,6 +1490,59 @@ export default function App() {
         });
     };
 
+    const loadCsvText = (text, fileName) => {
+        const parsed = parseCsvRobust(text);
+        setExcelBuffer(null);
+        setCsvData({ ...parsed, sheetNames: [], activeSheet: '', rawCells: null });
+        setCsvRawName(fileName);
+        autoMapHeaders(parsed.headers);
+    };
+
+    const handleImportFile = async (file) => {
+        if (!file) return;
+        const lower = file.name.toLowerCase();
+        try {
+            if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
+                const buffer = await file.arrayBuffer();
+                const parsed = parseSpreadsheetBuffer(buffer);
+                setExcelBuffer(buffer);
+                setCsvData(parsed);
+                setCsvRawName(file.name);
+                autoMapHeaders(parsed.headers);
+            } else {
+                const text = await file.text();
+                loadCsvText(text, file.name);
+            }
+        } catch (err) {
+            console.error('Spreadsheet read failed:', err);
+            showToast(err?.message || 'Could not read spreadsheet file', 'error');
+        }
+    };
+
+    const handleSheetChange = (sheetName) => {
+        if (!excelBuffer) return;
+        try {
+            const parsed = parseSpreadsheetBuffer(excelBuffer, sheetName);
+            setCsvData(parsed);
+            autoMapHeaders(parsed.headers);
+        } catch (err) {
+            console.error('Sheet switch failed:', err);
+            showToast(err?.message || 'Could not read selected sheet', 'error');
+        }
+    };
+
+    const getImportFieldValue = (row, rowIdx, fieldKey) => {
+        const colIdxStr = colMapping[fieldKey];
+        if (colIdxStr === '' || colIdxStr === undefined) return '';
+        const colIdx = Number(colIdxStr);
+        if (csvData?.rawCells && csvData.rawCells[rowIdx]) {
+            return extractSpreadsheetCell(csvData.rawCells[rowIdx][colIdx], fieldKey);
+        }
+        const val = (row[colIdx] || '').trim();
+        if (fieldKey === 'expiry') return normalizeExcelDate(val);
+        return val;
+    };
+
     const dryRunSummary = useMemo(() => {
         if (!csvData || colMapping.code === '' || colMapping.name === '' || colMapping.price === '') {
             return { newCount: 0, updateCount: 0, customPreserved: 0, invalidCount: 0, ready: false };
@@ -1350,10 +1551,10 @@ export default function App() {
         let updateCount = 0;
         let customPreserved = 0;
         let invalidCount = 0;
-        csvData.rows.forEach((row) => {
-            const code = (row[Number(colMapping.code)] || '').trim();
-            const name = (row[Number(colMapping.name)] || '').trim();
-            const price = Number((row[Number(colMapping.price)] || '').replace(',', '.').trim());
+        csvData.rows.forEach((row, rIdx) => {
+            const code = getImportFieldValue(row, rIdx, 'code');
+            const name = getImportFieldValue(row, rIdx, 'name');
+            const price = normalizeNumericValue(getImportFieldValue(row, rIdx, 'price'));
             if (!code || !name || Number.isNaN(price)) { invalidCount++; return; }
             const existing = products.find((p) => p.code.toLowerCase() === code.toLowerCase() || (p.altCodes || []).includes(code));
             if (existing) {
@@ -1366,25 +1567,27 @@ export default function App() {
 
     const executeCsvImport = async () => {
         if (!dryRunSummary.ready || !csvData) return;
-        const rows = csvData.rows.map((row) => {
-            const code = (row[Number(colMapping.code)] || '').trim();
-            const name = (row[Number(colMapping.name)] || '').trim();
-            const price = (row[Number(colMapping.price)] || '').trim();
-            const brand = colMapping.brand !== '' ? (row[Number(colMapping.brand)] || '').trim() : '';
-            const rawTags = colMapping.tags !== '' ? (row[Number(colMapping.tags)] || '').trim() : '';
-            const lot = colMapping.lot !== '' ? (row[Number(colMapping.lot)] || '').trim() : '';
-            const expiry = colMapping.expiry !== '' ? (row[Number(colMapping.expiry)] || '').trim() : '';
-            const stockVal = colMapping.stock !== '' ? (row[Number(colMapping.stock)] || '0').trim() : '0';
+        const rows = csvData.rows.map((row, rIdx) => {
+            const code = getImportFieldValue(row, rIdx, 'code');
+            const name = getImportFieldValue(row, rIdx, 'name');
+            const rawPrice = getImportFieldValue(row, rIdx, 'price');
+            const parsedPrice = normalizeNumericValue(rawPrice);
+            const brand = getImportFieldValue(row, rIdx, 'brand');
+            const rawTags = getImportFieldValue(row, rIdx, 'tags');
+            const lot = getImportFieldValue(row, rIdx, 'lot');
+            const expiry = getImportFieldValue(row, rIdx, 'expiry');
+            const rawStock = getImportFieldValue(row, rIdx, 'stock');
+            const parsedStock = normalizeNumericValue(rawStock);
             const parsed = code ? parseScannedCode(code) : { format: 'Manual', altCodes: [] };
             return {
                 code,
                 name,
-                providerPrice: price,
+                providerPrice: Number.isNaN(parsedPrice) ? rawPrice : parsedPrice,
                 brand,
                 tags: rawTags ? rawTags.split(/[,|]/).map((s) => s.trim()).filter(Boolean) : [],
                 lot,
                 expiry,
-                stock: stockVal,
+                stock: Number.isNaN(parsedStock) ? 0 : parsedStock,
                 format: parsed.format,
                 altCodes: parsed.altCodes || [],
             };
@@ -1394,7 +1597,7 @@ export default function App() {
             if (res?.state) applyDatabaseState(res.state);
             showToast(t.importSuccess);
         } catch (err) {
-            console.error('CSV import failed:', err);
+            console.error('Supplier import failed:', err);
             showToast(err?.message || 'Import failed', 'error');
         }
     };
@@ -1667,12 +1870,13 @@ export default function App() {
                 </header>
 
                 {/* Main Workspace */}
-                <main className="flex-1 p-4 lg:p-8 max-w-6xl w-full mx-auto">
+                <main className={`flex-1 p-4 lg:p-8 w-full mx-auto ${activeView === 'scan' ? 'max-w-7xl' : 'max-w-6xl'}`}>
                     {/* ============================================================== */}
                     {/* VIEW 1: SCAN COUNTER                                           */}
                     {/* ============================================================== */}
                     {activeView === 'scan' && (
-                        <div className="space-y-5">
+                        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+                        <div className={`${basketOpen ? 'xl:col-span-8' : 'xl:col-span-12'} space-y-5 min-w-0`}>
                             {/* Sleek Collapsible Simulate Scan Dock */}
                             {simDockOpen && (
                                 <div className="bg-white border border-[#E2E8F0] rounded-xl px-3.5 py-2.5 shadow-xs flex flex-wrap items-center gap-2">
@@ -1994,8 +2198,22 @@ export default function App() {
                                             {/* Quick Action Stack */}
                                             <div className="space-y-2.5">
                                                 <button
+                                                    onClick={() => addToBasket(activeProduct)}
+                                                    className={`w-full py-2.5 px-4 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors ${
+                                                        autoAddToBasket
+                                                            ? 'bg-white hover:bg-[#F1F5F9] border border-[#E2E8F0] text-[#0F172A]'
+                                                            : 'bg-[#059669] hover:bg-[#047857] text-white shadow-xs'
+                                                    }`}
+                                                >
+                                                    <ShoppingBag className={`w-4 h-4 ${autoAddToBasket ? 'text-[#059669]' : 'text-white'}`} /> {t.addToBasket}
+                                                </button>
+                                                <button
                                                     onClick={() => setEditModalProduct(activeProduct)}
-                                                    className="w-full py-2.5 px-4 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-sm font-semibold shadow-xs inline-flex items-center justify-center gap-2 transition-colors"
+                                                    className={`w-full py-2.5 px-4 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors ${
+                                                        autoAddToBasket
+                                                            ? 'bg-[#059669] hover:bg-[#047857] text-white shadow-xs'
+                                                            : 'bg-white hover:bg-[#F1F5F9] border border-[#E2E8F0] text-[#0F172A]'
+                                                    }`}
                                                 >
                                                     <Edit3 className="w-4 h-4" /> {t.editProduct}
                                                 </button>
@@ -2068,31 +2286,227 @@ export default function App() {
                                 </div>
                                 {scanHistory.length > 0 ? (
                                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                                        {scanHistory.map((h) => (
-                                            <button
-                                                key={h.id}
-                                                onClick={() => {
-                                                    setActiveProductId(h.productId);
-                                                    setLastParsedScan(parseScannedCode(h.code));
-                                                }}
-                                                className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-slate-50/80 hover:bg-[#ECFDF5] border border-[#E2E8F0] hover:border-[#A7F3D0] text-left transition-all"
-                                            >
-                                                <div className="min-w-0 pr-2">
-                                                    <div className="text-xs font-bold text-[#0F172A] truncate">{h.name}</div>
-                                                    <div className="text-[11px] text-slate-400 font-mono mt-0.5">
-                                                        {h.format} · {h.timestamp}
+                                        {scanHistory.map((h) => {
+                                            const isSale = h.format === 'Sale' || !h.productId;
+                                            return isSale ? (
+                                                <div
+                                                    key={h.id}
+                                                    className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] text-left"
+                                                >
+                                                    <div className="min-w-0 pr-2">
+                                                        <div className="text-xs font-bold text-[#0F172A] truncate">{h.name}</div>
+                                                        <div className="text-[11px] text-[#059669] font-mono mt-0.5">
+                                                            {h.format} · {h.timestamp}
+                                                        </div>
+                                                    </div>
+                                                    <div className="text-xs font-extrabold tabular-nums text-[#059669] shrink-0">
+                                                        {formatPrice(h.price, settings.currency)}
                                                     </div>
                                                 </div>
-                                                <div className="text-xs font-extrabold tabular-nums text-[#059669] shrink-0">
-                                                    {formatPrice(h.price, settings.currency)}
-                                                </div>
-                                            </button>
-                                        ))}
+                                            ) : (
+                                                <button
+                                                    key={h.id}
+                                                    onClick={() => {
+                                                        setActiveProductId(h.productId);
+                                                        setLastParsedScan(parseScannedCode(h.code));
+                                                    }}
+                                                    className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#F8FAFC] hover:bg-[#ECFDF5] border border-[#E2E8F0] hover:border-[#A7F3D0] text-left transition-all"
+                                                >
+                                                    <div className="min-w-0 pr-2">
+                                                        <div className="text-xs font-bold text-[#0F172A] truncate">{h.name}</div>
+                                                        <div className="text-[11px] text-[#475569] font-mono mt-0.5">
+                                                            {h.format} · {h.timestamp}
+                                                        </div>
+                                                    </div>
+                                                    <div className="text-xs font-extrabold tabular-nums text-[#059669] shrink-0">
+                                                        {formatPrice(h.price, settings.currency)}
+                                                    </div>
+                                                </button>
+                                            );
+                                        })}
                                     </div>
                                 ) : (
-                                    <p className="text-xs text-slate-400 italic">{t.noRecentScans}</p>
+                                    <p className="text-xs text-[#94A3B8] italic">{t.noRecentScans}</p>
                                 )}
                             </div>
+                        </div>
+
+                        {/* Collapsible / Pinned Counter Basket Panel (auto-mirrors in RTL) */}
+                        <aside className={`${basketOpen ? 'xl:col-span-4' : 'xl:col-span-12'} xl:sticky xl:top-20`}>
+                            <div className="bg-white border border-[#E2E8F0] rounded-2xl shadow-sm overflow-hidden">
+                                {/* Basket Header */}
+                                <div className="px-4 py-3.5 border-b border-[#E2E8F0] flex items-center justify-between gap-2 bg-[#F8FAFC]">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                        <div className="w-8 h-8 rounded-lg bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0] flex items-center justify-center shrink-0">
+                                            <ShoppingBag className="w-4 h-4" />
+                                        </div>
+                                        <div className="min-w-0">
+                                            <div className="text-sm font-bold text-[#0F172A] truncate">{t.basketTitle}</div>
+                                            <div className="text-[11px] text-[#475569] tabular-nums">
+                                                {basketUnitCount} {t.itemsLabel}
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <button
+                                        onClick={() => setBasketOpen((v) => !v)}
+                                        className="p-1.5 rounded-lg text-[#475569] hover:bg-[#F1F5F9] hover:text-[#0F172A] transition-colors"
+                                        aria-label={t.basketTitle}
+                                    >
+                                        {basketOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                                    </button>
+                                </div>
+
+                                {basketOpen && (
+                                    <div className="p-4 space-y-4">
+                                        {/* Auto-Add Toggle */}
+                                        <div className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl bg-[#F1F5F9] border border-[#E2E8F0]">
+                                            <span className="text-xs font-semibold text-[#0F172A]">{t.autoAddToggle}</span>
+                                            <button
+                                                type="button"
+                                                role="switch"
+                                                aria-checked={autoAddToBasket}
+                                                onClick={() => setAutoAddToBasket((v) => !v)}
+                                                className={`w-10 h-5 rounded-full transition-colors p-0.5 shrink-0 ${autoAddToBasket ? 'bg-[#059669]' : 'bg-[#94A3B8]'}`}
+                                            >
+                                                <div className={`w-4 h-4 rounded-full bg-white shadow transition-transform ${autoAddToBasket ? (isRtl ? '-translate-x-5' : 'translate-x-5') : 'translate-x-0'}`} />
+                                            </button>
+                                        </div>
+
+                                        {/* Line Items */}
+                                        {basket.length > 0 ? (
+                                            <div className="space-y-2 max-h-64 overflow-y-auto pe-0.5">
+                                                {basket.map((item) => (
+                                                    <div key={item.productId} className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-2">
+                                                        <div className="flex items-start justify-between gap-2">
+                                                            <div className="min-w-0">
+                                                                <div className="text-xs font-bold text-[#0F172A] truncate">{item.name}</div>
+                                                                <div className="text-[11px] text-[#475569] tabular-nums">
+                                                                    {formatPrice(item.unitPrice, settings.currency)}
+                                                                </div>
+                                                            </div>
+                                                            <button
+                                                                onClick={() => removeBasketItem(item.productId)}
+                                                                className="p-1 rounded-md text-[#94A3B8] hover:bg-[#FEF2F2] hover:text-[#DC2626] transition-colors shrink-0"
+                                                                aria-label="Remove item"
+                                                            >
+                                                                <X className="w-3.5 h-3.5" />
+                                                            </button>
+                                                        </div>
+                                                        <div className="flex items-center justify-between gap-2">
+                                                            <div className="inline-flex items-center border border-[#E2E8F0] rounded-lg bg-white">
+                                                                <button
+                                                                    onClick={() => updateBasketQty(item.productId, -1)}
+                                                                    className="px-2 py-0.5 text-xs font-bold text-[#475569] hover:bg-[#F1F5F9] rounded-s-lg"
+                                                                >
+                                                                    −
+                                                                </button>
+                                                                <span className="px-2.5 py-0.5 text-xs font-bold tabular-nums text-[#0F172A] border-x border-[#E2E8F0]">
+                                                                    {item.qty}
+                                                                </span>
+                                                                <button
+                                                                    onClick={() => updateBasketQty(item.productId, 1)}
+                                                                    className="px-2 py-0.5 text-xs font-bold text-[#475569] hover:bg-[#F1F5F9] rounded-e-lg"
+                                                                >
+                                                                    +
+                                                                </button>
+                                                            </div>
+                                                            <div className="text-xs font-extrabold tabular-nums text-[#0F172A]">
+                                                                {formatPrice(item.unitPrice * item.qty, settings.currency)}
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        ) : (
+                                            <div className="py-7 px-3 text-center rounded-xl border border-dashed border-[#E2E8F0] bg-[#F8FAFC]">
+                                                <ShoppingBag className="w-6 h-6 text-[#94A3B8] mx-auto mb-2" />
+                                                <p className="text-xs text-[#475569] leading-relaxed">{t.basketEmpty}</p>
+                                            </div>
+                                        )}
+
+                                        {/* Total */}
+                                        <div className="pt-3 border-t border-[#E2E8F0] flex items-baseline justify-between gap-2">
+                                            <span className="text-xs font-bold uppercase tracking-wider text-[#475569]">{t.basketTotal}</span>
+                                            <span className="text-2xl font-black tabular-nums text-[#0F172A]">
+                                                {formatPrice(basketTotal, settings.currency)}
+                                            </span>
+                                        </div>
+
+                                        {/* Change Calculator */}
+                                        <div className="space-y-2.5">
+                                            <label className="block text-xs font-semibold text-[#475569]">{t.cashGiven} ({settings.currency})</label>
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                step="any"
+                                                value={cashGiven}
+                                                onFocus={() => setInputFocused(true)}
+                                                onBlur={() => setInputFocused(false)}
+                                                onChange={(e) => setCashGiven(e.target.value)}
+                                                placeholder={t.cashPlaceholder}
+                                                className="w-full h-10 px-3 rounded-xl bg-white border border-[#E2E8F0] text-sm font-bold tabular-nums text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#059669] focus:ring-2 focus:ring-[#059669]/25 transition-all"
+                                            />
+                                            <div className="grid grid-cols-4 gap-1.5">
+                                                {[500, 1000, 2000].map((amt) => (
+                                                    <button
+                                                        key={amt}
+                                                        type="button"
+                                                        onClick={() => setCashGiven((prev) => String((Number(prev) || 0) + amt))}
+                                                        className="py-1.5 rounded-lg text-[11px] font-bold tabular-nums bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0F172A] border border-[#E2E8F0] transition-colors"
+                                                    >
+                                                        +{amt}
+                                                    </button>
+                                                ))}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setCashGiven(basketTotal > 0 ? String(basketTotal) : '')}
+                                                    className="py-1.5 rounded-lg text-[11px] font-bold bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0F172A] border border-[#E2E8F0] transition-colors"
+                                                >
+                                                    {t.exactCash}
+                                                </button>
+                                            </div>
+
+                                            {basketTotal > 0 && cashGiven !== '' && cashGivenNum >= basketTotal && (
+                                                <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] text-xs">
+                                                    <span className="font-bold text-[#059669]">{t.changeDue}</span>
+                                                    <span className="text-base font-black tabular-nums text-[#059669]">
+                                                        {formatPrice(changeDue, settings.currency)}
+                                                    </span>
+                                                </div>
+                                            )}
+                                            {remainingDue > 0 && (
+                                                <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs">
+                                                    <span className="font-bold text-[#DC2626]">{t.remainingDue}</span>
+                                                    <span className="text-base font-black tabular-nums text-[#DC2626]">
+                                                        {formatPrice(remainingDue, settings.currency)}
+                                                    </span>
+                                                </div>
+                                            )}
+                                        </div>
+
+                                        {/* Basket Actions */}
+                                        <div className="space-y-2 pt-1">
+                                            <button
+                                                type="button"
+                                                disabled={basket.length === 0 || saleBusy}
+                                                onClick={handleConfirmSale}
+                                                className="w-full py-2.5 px-4 rounded-xl bg-[#059669] hover:bg-[#047857] disabled:opacity-40 text-white text-sm font-bold shadow-xs inline-flex items-center justify-center gap-2 transition-colors"
+                                            >
+                                                <CheckCircle2 className="w-4 h-4" /> {t.confirmSale}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                disabled={basket.length === 0 && cashGiven === ''}
+                                                onClick={clearBasket}
+                                                className="w-full py-2 px-4 rounded-xl bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] hover:border-[#DC2626] hover:text-[#B91C1C] disabled:opacity-40 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
+                                            >
+                                                <Trash2 className="w-3.5 h-3.5" /> {t.clearBasket}
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        </aside>
                         </div>
                     )}
 
@@ -2317,22 +2731,37 @@ export default function App() {
                             <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-xs">
                                 <h2 className="text-base font-bold text-[#0F172A]">{t.importTitle}</h2>
                                 <p className="text-xs text-[#475569] mt-1">{t.importSub}</p>
-                                <label className="mt-4 flex flex-col items-center justify-center border-2 border-dashed border-[#94A3B8] hover:border-[#059669] rounded-2xl p-8 bg-slate-50/60 cursor-pointer transition-colors">
-                                    <div className="w-11 h-11 rounded-xl bg-[#ECFDF5] text-[#059669] flex items-center justify-center mb-2.5">
+                                <label
+                                    onDragOver={(e) => {
+                                        e.preventDefault();
+                                        setIsDraggingImport(true);
+                                    }}
+                                    onDragLeave={() => setIsDraggingImport(false)}
+                                    onDrop={(e) => {
+                                        e.preventDefault();
+                                        setIsDraggingImport(false);
+                                        const file = e.dataTransfer?.files?.[0];
+                                        if (file) handleImportFile(file);
+                                    }}
+                                    className={`mt-4 flex flex-col items-center justify-center border-2 border-dashed rounded-2xl p-8 cursor-pointer transition-colors ${
+                                        isDraggingImport
+                                            ? 'border-[#059669] bg-[#ECFDF5]'
+                                            : 'border-[#94A3B8] hover:border-[#059669] bg-[#F1F5F9]'
+                                    }`}
+                                >
+                                    <div className="w-11 h-11 rounded-xl bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0] flex items-center justify-center mb-2.5">
                                         <Upload className="w-5 h-5" />
                                     </div>
                                     <span className="text-sm font-semibold text-[#0F172A]">{csvRawName || t.dropCsv}</span>
-                                    <span className="text-xs text-slate-400 mt-1">CSV, TSV (comma or semicolon delimited)</span>
+                                    <span className="text-xs text-[#475569] mt-1">Excel (.xlsx, .xls), CSV, TSV (UTF-8)</span>
                                     <input
                                         type="file"
-                                        accept=".csv,.tsv,.txt"
+                                        accept=".xlsx,.xls,.csv,.tsv,.txt"
                                         className="hidden"
                                         onChange={(e) => {
                                             const file = e.target.files?.[0];
-                                            if (!file) return;
-                                            const reader = new FileReader();
-                                            reader.onload = (ev) => loadCsvText(String(ev.target?.result || ''), file.name);
-                                            reader.readAsText(file);
+                                            if (file) handleImportFile(file);
+                                            e.target.value = '';
                                         }}
                                     />
                                 </label>
@@ -2342,11 +2771,27 @@ export default function App() {
                                 <>
                                     {/* Live 5-Row Preview */}
                                     <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 shadow-xs">
-                                        <div className="flex items-center justify-between mb-3">
+                                        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
                                             <h3 className="text-sm font-bold text-[#0F172A]">{t.previewRows}</h3>
-                                            <span className="text-xs font-mono text-slate-500">
-                                                {csvData.rows.length} rows · delimiter "{csvData.delimiter === '\t' ? 'TAB' : csvData.delimiter}"
-                                            </span>
+                                            <div className="flex flex-wrap items-center gap-3">
+                                                {csvData.sheetNames && csvData.sheetNames.length > 1 && (
+                                                    <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#475569]">
+                                                        <span>{t.sheetLabel}:</span>
+                                                        <select
+                                                            value={csvData.activeSheet}
+                                                            onChange={(e) => handleSheetChange(e.target.value)}
+                                                            className="h-8 px-2.5 rounded-lg border border-[#E2E8F0] bg-[#F1F5F9] text-xs font-semibold text-[#0F172A] focus:outline-none focus:border-[#059669] focus:ring-2 focus:ring-[#059669]/25"
+                                                        >
+                                                            {csvData.sheetNames.map((sn) => (
+                                                                <option key={sn} value={sn}>{sn}</option>
+                                                            ))}
+                                                        </select>
+                                                    </label>
+                                                )}
+                                                <span className="text-xs font-mono text-[#475569]">
+                                                    {csvData.rows.length} rows · {csvData.delimiter ? `delimiter "${csvData.delimiter === '\t' ? 'TAB' : csvData.delimiter}"` : (csvData.activeSheet || 'Excel')}
+                                                </span>
+                                            </div>
                                         </div>
                                         <div className="overflow-x-auto border border-[#E2E8F0] rounded-xl">
                                             <table className="w-full text-xs text-left">

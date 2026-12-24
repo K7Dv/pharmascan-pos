@@ -217,6 +217,8 @@ function ensureSchema(db) {
       id TEXT PRIMARY KEY,
       created_at TEXT NOT NULL,
       total REAL NOT NULL DEFAULT 0,
+      cash_given REAL,
+      change_due REAL,
       payment_method TEXT NOT NULL DEFAULT 'cash',
       note TEXT NOT NULL DEFAULT ''
     );
@@ -259,6 +261,15 @@ function ensureSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_batches_product_id ON batches(product_id);
     CREATE INDEX IF NOT EXISTS idx_sale_items_sale_id ON sale_items(sale_id);
   `);
+
+  // Idempotent migration for existing databases created before Stage 2
+  const saleCols = new Set(db.prepare('PRAGMA table_info(sales);').all().map((c) => c.name));
+  if (!saleCols.has('cash_given')) {
+    db.exec('ALTER TABLE sales ADD COLUMN cash_given REAL;');
+  }
+  if (!saleCols.has('change_due')) {
+    db.exec('ALTER TABLE sales ADD COLUMN change_due REAL;');
+  }
 }
 
 function makeId(prefix) {
@@ -530,14 +541,20 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
     return listScanHistory();
   }
 
-  function listSales() {
+  function listSales(limit = null) {
     const database = getDb();
-    const salesRows = database.prepare('SELECT * FROM sales ORDER BY created_at DESC, rowid DESC').all();
+    const hasLimit = Number.isInteger(Number(limit)) && Number(limit) > 0;
+    const salesRows = hasLimit
+      ? database.prepare('SELECT * FROM sales ORDER BY created_at DESC, rowid DESC LIMIT ?').all(Number(limit))
+      : database.prepare('SELECT * FROM sales ORDER BY created_at DESC, rowid DESC').all();
     const itemsStmt = database.prepare('SELECT * FROM sale_items WHERE sale_id = ? ORDER BY rowid ASC');
     return salesRows.map((s) => ({
       id: s.id,
       createdAt: s.created_at,
       total: Number(s.total || 0),
+      totalAmount: Number(s.total || 0),
+      cashGiven: s.cash_given === null || s.cash_given === undefined ? null : Number(s.cash_given),
+      changeDue: s.change_due === null || s.change_due === undefined ? null : Number(s.change_due),
       paymentMethod: s.payment_method || 'cash',
       note: s.note || '',
       items: itemsStmt.all(s.id).map((it) => ({
@@ -552,6 +569,102 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
         lineTotal: Number(it.line_total || 0),
       })),
     }));
+  }
+
+  function completeSale(payload = {}) {
+    const { items, totalAmount, cashGiven, changeDue, paymentMethod = 'cash', note = '' } = payload || {};
+    if (!Array.isArray(items) || items.length === 0) {
+      throw new Error('Sale must include at least one item');
+    }
+
+    const saleId = makeId('sale');
+    const now = new Date();
+    const createdAt = now.toISOString();
+    const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
+    withTransaction(getDb(), () => {
+      const productExistsStmt = db.prepare('SELECT id FROM products WHERE id = ?');
+      const fefoBatchesStmt = db.prepare(`
+        SELECT id, qty, expiry_date
+        FROM batches
+        WHERE product_id = ? AND qty > 0
+        ORDER BY
+          CASE WHEN expiry_date IS NULL OR TRIM(expiry_date) = '' THEN 1 ELSE 0 END ASC,
+          expiry_date ASC,
+          rowid ASC
+      `);
+      const decBatchStmt = db.prepare('UPDATE batches SET qty = MAX(0, qty - ?) WHERE id = ?');
+      const decProductStmt = db.prepare('UPDATE products SET stock = MAX(0, stock - ?), updated_at = ? WHERE id = ?');
+      const insertItemStmt = db.prepare(`
+        INSERT INTO sale_items (id, sale_id, product_id, batch_id, code, name, qty, unit_price, line_total)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+
+      const normalizedItems = items.map((raw) => {
+        const qty = toFiniteNumber(raw.qty ?? raw.quantity, 0);
+        if (qty <= 0) {
+          throw new Error('Sale item quantity must be greater than zero');
+        }
+        const unitPrice = toFiniteNumber(raw.unitPrice, 0);
+        const candidatePid = raw.productId ? String(raw.productId) : null;
+        const validPid = candidatePid && productExistsStmt.get(candidatePid) ? candidatePid : null;
+        return {
+          id: makeId('si'),
+          productId: validPid,
+          code: String(raw.code || ''),
+          name: String(raw.name ?? raw.productName ?? ''),
+          qty,
+          unitPrice,
+          lineTotal: toFiniteNumber(raw.lineTotal, qty * unitPrice),
+        };
+      });
+
+      const computedTotal = normalizedItems.reduce((sum, it) => sum + it.lineTotal, 0);
+      const total = totalAmount !== undefined && totalAmount !== null && Number.isFinite(Number(totalAmount))
+        ? Number(totalAmount)
+        : computedTotal;
+      const cashGivenVal = toNullableNumber(cashGiven);
+      const changeDueVal = changeDue !== undefined && changeDue !== null && changeDue !== ''
+        ? toNullableNumber(changeDue)
+        : (cashGivenVal !== null ? Math.max(0, cashGivenVal - total) : null);
+
+      db.prepare(`
+        INSERT INTO sales (id, created_at, total, cash_given, change_due, payment_method, note)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(saleId, createdAt, total, cashGivenVal, changeDueVal, String(paymentMethod || 'cash'), String(note || ''));
+
+      for (const it of normalizedItems) {
+        let firstBatchId = null;
+        if (it.productId) {
+          const batches = fefoBatchesStmt.all(it.productId);
+          let remaining = it.qty;
+          for (const batch of batches) {
+            if (remaining <= 0) break;
+            const take = Math.min(remaining, Number(batch.qty || 0));
+            if (take <= 0) continue;
+            if (!firstBatchId) firstBatchId = batch.id;
+            decBatchStmt.run(take, batch.id);
+            remaining -= take;
+          }
+          decProductStmt.run(it.qty, createdAt, it.productId);
+        }
+        insertItemStmt.run(it.id, saleId, it.productId, firstBatchId, it.code, it.name, it.qty, it.unitPrice, it.lineTotal);
+      }
+
+      const totalUnits = normalizedItems.reduce((sum, it) => sum + it.qty, 0);
+      const label = `Sale (${totalUnits} ${totalUnits === 1 ? 'item' : 'items'})`;
+      db.prepare(`
+        INSERT INTO scan_history (id, product_id, name, code, format, price, timestamp, scanned_at)
+        VALUES (?, NULL, ?, ?, 'Sale', ?, ?, ?)
+      `).run(makeId('sh-sale'), label, saleId, total, hhmm, now.getTime());
+
+      markInitialized(db);
+    });
+
+    return {
+      sale: listSales(1)[0] || null,
+      state: getAllState(),
+    };
   }
 
   function createSale(sale, items = []) {
@@ -861,6 +974,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
     saveScanHistory,
     listSales,
     createSale,
+    completeSale,
     getSettings,
     saveSettings,
     getDemoFlag,

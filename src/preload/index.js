@@ -22,7 +22,9 @@ contextBridge.exposeInMainWorld('pharmaAPI', {
 
   // Sales
   listSales: () => ipcRenderer.invoke('pharma:sales:list'),
+  getRecentSales: (limit) => ipcRenderer.invoke('pharma:sales:recent', limit),
   createSale: (sale, items) => ipcRenderer.invoke('pharma:sales:create', sale, items),
+  completeSale: (payload) => ipcRenderer.invoke('pharma:sales:complete', payload),
 
   // Scan History
   listScanHistory: () => ipcRenderer.invoke('pharma:history:list'),

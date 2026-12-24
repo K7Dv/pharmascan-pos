@@ -59,7 +59,9 @@ function registerIpcHandlers() {
   ipcMain.handle('pharma:mappings:save', (_e, items) => dbController.saveProviderMappings(items));
 
   ipcMain.handle('pharma:sales:list', () => dbController.listSales());
+  ipcMain.handle('pharma:sales:recent', (_e, limit) => dbController.listSales(limit));
   ipcMain.handle('pharma:sales:create', (_e, sale, items) => dbController.createSale(sale, items));
+  ipcMain.handle('pharma:sales:complete', (_e, payload) => dbController.completeSale(payload));
 
   ipcMain.handle('pharma:history:list', () => dbController.listScanHistory());
   ipcMain.handle('pharma:history:save', (_e, items) => dbController.saveScanHistory(items));
