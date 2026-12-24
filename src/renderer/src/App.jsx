@@ -10,7 +10,6 @@ import {
     Plus,
     Edit3,
     Trash2,
-    Printer,
     X,
     AlertTriangle,
     Clock,
@@ -81,7 +80,6 @@ const I18N = {
         noNotes: 'Click Edit to add dosage or storage notes...',
         editProduct: 'Edit Product',
         addBatchBtn: 'Add Batch',
-        printLabel: 'Print Shelf Label',
         clearNext: 'Clear',
         addTag: '+ Tag',
         addProduct: 'Add Product',
@@ -154,9 +152,6 @@ const I18N = {
         restoreConfirmMsg: 'Choose a .db backup to replace the current database. A safety pre-restore snapshot will be saved first.',
         resetDemo: 'Reset Demo Data',
         clearAll: 'Clear All Data',
-        labelPreviewTitle: 'Shelf Label Preview',
-        printNow: 'Print Label',
-        close: 'Close',
         totalProducts: 'Total Products',
         customPriced: 'Custom Priced',
         expiringSoon: 'Expiring < 90d',
@@ -208,7 +203,6 @@ const I18N = {
         noNotes: 'Cliquez sur Modifier pour ajouter des notes de posologie ou conservation...',
         editProduct: 'Modifier Produit',
         addBatchBtn: 'Ajouter Lot',
-        printLabel: 'Étiquette Rayon',
         clearNext: 'Effacer',
         addTag: '+ Tag',
         addProduct: 'Ajouter Produit',
@@ -281,9 +275,6 @@ const I18N = {
         restoreConfirmMsg: 'Choisissez un fichier .db pour remplacer la base actuelle. Une sauvegarde de sécurité sera créée avant.',
         resetDemo: 'Réinitialiser Démo',
         clearAll: 'Tout Effacer',
-        labelPreviewTitle: 'Aperçu Étiquette Rayon',
-        printNow: 'Imprimer',
-        close: 'Fermer',
         totalProducts: 'Total Produits',
         customPriced: 'Prix Personnalisés',
         expiringSoon: 'Expire < 90j',
@@ -335,7 +326,6 @@ const I18N = {
         noNotes: 'اضغط تعديل لإضافة ملاحظات الجرعة أو الحفظ...',
         editProduct: 'تعديل المنتج',
         addBatchBtn: 'إضافة دفعة',
-        printLabel: 'طباعة ملصق الرف',
         clearNext: 'مسح',
         addTag: '+ وسم',
         addProduct: 'إضافة منتج',
@@ -408,9 +398,6 @@ const I18N = {
         restoreConfirmMsg: 'اختر ملف .db لاستبدال قاعدة البيانات الحالية. سيتم حفظ نسخة أمان تلقائياً قبل الاستعادة.',
         resetDemo: 'إعادة البيانات التجريبية',
         clearAll: 'مسح جميع البيانات',
-        labelPreviewTitle: 'معاينة ملصق الرف',
-        printNow: 'طباعة الملصق',
-        close: 'إغلاق',
         totalProducts: 'إجمالي المنتجات',
         customPriced: 'أسعار مخصصة',
         expiringSoon: 'ينتهي خلال 90 يوم',
@@ -889,21 +876,12 @@ function parseCsvRobust(text) {
     return { headers: rows[0].map((h, i) => h || `Column ${i + 1}`), rows: rows.slice(1), delimiter };
 }
 
-function getTagStyle(tag) {
-    const l = tag.toLowerCase();
-    if (l.includes('prescription') || l.includes('antibiotic')) return 'bg-indigo-50 text-indigo-700 border-indigo-200/80';
-    if (l.includes('cold chain')) return 'bg-sky-50 text-sky-700 border-sky-200/80';
-    if (l.includes('otc') || l.includes('pain')) return 'bg-emerald-50 text-emerald-700 border-emerald-200/80';
-    if (l.includes('parapharmacy') || l.includes('skin') || l.includes('dermo')) return 'bg-violet-50 text-violet-700 border-violet-200/80';
-    if (l.includes('pediatric')) return 'bg-rose-50 text-rose-700 border-rose-200/80';
-    return 'bg-teal-50 text-teal-800 border-teal-200/80';
+function getTagStyle() {
+    return 'bg-[#F1F5F9] text-[#334155] border-[#E2E8F0]';
 }
 
-function getFormatBadgeStyle(format) {
-    if (format === 'GS1 DataMatrix' || format === 'QR Code') {
-        return 'bg-indigo-50 text-indigo-700 border-indigo-200/80';
-    }
-    return 'bg-slate-100 text-slate-700 border-slate-200';
+function getFormatBadgeStyle() {
+    return 'bg-[#F1F5F9] text-[#334155] border-[#E2E8F0]';
 }
 
 // ============================================================================
@@ -940,7 +918,6 @@ export default function App() {
     const [quickAddModal, setQuickAddModal] = useState(null);
     const [editModalProduct, setEditModalProduct] = useState(null);
     const [addBatchProduct, setAddBatchProduct] = useState(null);
-    const [labelPreviewProduct, setLabelPreviewProduct] = useState(null);
     const [confirmDialog, setConfirmDialog] = useState(null);
     const [toast, setToast] = useState(null);
 
@@ -1107,7 +1084,7 @@ export default function App() {
     // Global HID Scanner Listener + Keyboard Shortcuts
     const scanBufferRef = useRef('');
     const lastKeyTimeRef = useRef(0);
-    const anyModalOpen = Boolean(quickAddModal || editModalProduct || addBatchProduct || labelPreviewProduct || confirmDialog);
+    const anyModalOpen = Boolean(quickAddModal || editModalProduct || addBatchProduct || confirmDialog);
     const scannerActive = activeView === 'scan' && !inputFocused && !anyModalOpen && !showInlineTag;
 
     useEffect(() => {
@@ -1508,10 +1485,10 @@ export default function App() {
 
     if (!isHydrated) {
         return (
-            <div className="min-h-screen flex items-center justify-center bg-[#F6F8FA] text-[#0F172A] p-6">
+            <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] text-[#0F172A] p-6">
                 <div className="bg-white border border-[#E2E8F0] rounded-2xl p-8 max-w-sm w-full text-center shadow-sm space-y-4">
-                    <div className="w-12 h-12 rounded-xl bg-teal-50 text-[#0F766E] border border-teal-100 flex items-center justify-center mx-auto">
-                        {loadError ? <AlertTriangle className="w-6 h-6 text-rose-600" /> : <ScanBarcode className="w-6 h-6 animate-pulse" />}
+                    <div className={`w-12 h-12 rounded-xl border flex items-center justify-center mx-auto ${loadError ? 'bg-[#FEF2F2] text-[#DC2626] border-[#FECACA]' : 'bg-[#ECFDF5] text-[#059669] border-[#A7F3D0]'}`}>
+                        {loadError ? <AlertTriangle className="w-6 h-6" /> : <ScanBarcode className="w-6 h-6 animate-pulse" />}
                     </div>
                     {loadError ? (
                         <>
@@ -1519,7 +1496,7 @@ export default function App() {
                             <p className="text-xs text-[#475569] leading-relaxed">{loadError}</p>
                             <button
                                 onClick={() => hydrateFromDatabase()}
-                                className="px-4 py-2 rounded-xl bg-[#0F766E] hover:bg-[#0D5D56] text-white text-xs font-bold shadow-xs transition-colors"
+                                className="px-4 py-2 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-xs font-bold shadow-xs transition-colors"
                             >
                                 Retry
                             </button>
@@ -1533,7 +1510,7 @@ export default function App() {
     }
 
     return (
-        <div className="min-h-screen flex bg-[#F6F8FA] text-[#0F172A] font-sans antialiased selection:bg-teal-100 selection:text-teal-900">
+        <div className="min-h-screen flex bg-[#F8FAFC] text-[#0F172A] font-sans antialiased selection:bg-[#ECFDF5] selection:text-[#047857]">
             {/* Mobile Sidebar Backdrop */}
             {sidebarOpen && (
                 <div className="fixed inset-0 bg-slate-900/30 backdrop-blur-[1px] z-30 lg:hidden" onClick={() => setSidebarOpen(false)} />
@@ -1549,12 +1526,12 @@ export default function App() {
             >
                 {/* Brand Header */}
                 <div className="h-16 px-4 flex items-center gap-3 border-b border-[#E2E8F0]">
-                    <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#0F766E] to-[#0D9488] text-white flex items-center justify-center shadow-sm shadow-teal-900/15 shrink-0">
+                    <div className="w-9 h-9 rounded-xl bg-[#059669] text-white flex items-center justify-center shadow-xs shrink-0">
                         <ScanBarcode className="w-5 h-5" />
                     </div>
                     <div className="min-w-0">
                         <div className="font-bold text-[15px] tracking-tight text-[#0F172A] leading-none">{t.appName}</div>
-                        <span className="inline-block mt-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-teal-50 text-[#0F766E] border border-teal-200/70">
+                        <span className="inline-block mt-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0]">
                             {t.counterBadge}
                         </span>
                     </div>
@@ -1572,15 +1549,16 @@ export default function App() {
                                     setActiveView(item.id);
                                     setSidebarOpen(false);
                                 }}
-                                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-[13px] font-semibold transition-all ${active
-                                    ? 'bg-teal-50/90 text-[#0F766E] shadow-[inset_0_0_0_1px_rgba(15,118,110,0.14)]'
-                                    : 'text-[#475569] hover:bg-slate-50 hover:text-[#0F172A]'
+                                className={`relative w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-[13px] font-semibold transition-all ${active
+                                    ? 'bg-[#ECFDF5] text-[#059669]'
+                                    : 'text-[#475569] hover:bg-[#F1F5F9] hover:text-[#0F172A]'
                                     }`}
                             >
-                                <Icon className={`w-[18px] h-[18px] shrink-0 ${active ? 'text-[#0F766E]' : 'text-slate-400'}`} />
+                                {active && <span className="absolute inset-y-2 start-0 w-[3px] rounded-full bg-[#059669]" />}
+                                <Icon className={`w-[18px] h-[18px] shrink-0 ${active ? 'text-[#059669]' : 'text-[#94A3B8]'}`} />
                                 <span className="truncate">{item.label}</span>
                                 {item.id === 'inventory' && (
-                                    <span className={`ml-auto text-[11px] font-bold tabular-nums px-1.5 py-0.5 rounded-md ${active ? 'bg-white text-[#0F766E]' : 'bg-slate-100 text-slate-500'}`}>
+                                    <span className={`ml-auto text-[11px] font-bold tabular-nums px-1.5 py-0.5 rounded-md ${active ? 'bg-white text-[#059669]' : 'bg-[#F1F5F9] text-[#475569]'}`}>
                                         {stats.total}
                                     </span>
                                 )}
@@ -1594,13 +1572,13 @@ export default function App() {
                     {/* Live USB Scanner Pill */}
                     <div
                         className={`flex items-center gap-2.5 px-3 py-2 rounded-xl border text-xs font-semibold ${scannerActive
-                            ? 'bg-emerald-50/80 text-emerald-800 border-emerald-200/80'
-                            : 'bg-amber-50/80 text-amber-800 border-amber-200/80'
+                            ? 'bg-[#ECFDF5] text-[#059669] border-[#A7F3D0]'
+                            : 'bg-[#F1F5F9] text-[#475569] border-[#E2E8F0]'
                             }`}
                     >
                         <span className="relative flex h-2.5 w-2.5 shrink-0">
-                            {scannerActive && <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />}
-                            <span className={`relative inline-flex rounded-full h-2.5 w-2.5 ${scannerActive ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+                            {scannerActive && <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#059669] opacity-60" />}
+                            <span className={`relative inline-flex rounded-full h-2.5 w-2.5 ${scannerActive ? 'bg-[#059669]' : 'bg-[#94A3B8]'}`} />
                         </span>
                         <span className="truncate">{scannerActive ? t.scannerConnected : t.scannerPaused}</span>
                     </div>
@@ -1611,7 +1589,7 @@ export default function App() {
                             <button
                                 key={code}
                                 onClick={() => setSettings((s) => ({ ...s, language: code }))}
-                                className={`py-1 rounded-md text-[11px] font-bold uppercase tracking-wide transition-all ${lang === code ? 'bg-white text-[#0F766E] shadow-xs' : 'text-slate-500 hover:text-slate-800'
+                                className={`py-1 rounded-md text-[11px] font-bold uppercase tracking-wide transition-all ${lang === code ? 'bg-white text-[#059669] shadow-xs' : 'text-slate-500 hover:text-slate-800'
                                     }`}
                             >
                                 {code}
@@ -1664,7 +1642,7 @@ export default function App() {
                             <button
                                 onClick={() => setSimDockOpen((v) => !v)}
                                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${simDockOpen
-                                    ? 'bg-teal-50 text-[#0F766E] border-teal-200/80'
+                                    ? 'bg-[#ECFDF5] text-[#059669] border-[#A7F3D0]'
                                     : 'bg-white text-slate-600 border-[#E2E8F0] hover:bg-slate-50'
                                     }`}
                             >
@@ -1678,7 +1656,7 @@ export default function App() {
                         <button
                             onClick={() => setSettings((s) => ({ ...s, audioEnabled: !s.audioEnabled }))}
                             className={`p-2 rounded-lg border transition-colors ${settings.audioEnabled
-                                ? 'bg-white border-[#E2E8F0] text-[#0F766E] hover:bg-teal-50'
+                                ? 'bg-white border-[#E2E8F0] text-[#059669] hover:bg-[#ECFDF5]'
                                 : 'bg-slate-50 border-[#E2E8F0] text-slate-400 hover:text-slate-600'
                                 }`}
                             title={t.audioLabel}
@@ -1701,25 +1679,25 @@ export default function App() {
                                     <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-1">Test:</span>
                                     <button
                                         onClick={() => handleScan('(01)03400930000124(17)270930(10)AUG-26A(21)SN884210')}
-                                        className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-indigo-50/70 hover:bg-indigo-100/80 text-indigo-700 border border-indigo-200/70 transition-colors"
+                                        className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-white hover:bg-[#ECFDF5] text-[#475569] hover:text-[#059669] border border-[#E2E8F0] hover:border-[#A7F3D0] transition-colors"
                                     >
                                         {t.simGs1Known}
                                     </button>
                                     <button
                                         onClick={() => handleScan('(01)03400930000230(17)270125(10)DLP-25C(21)SN204912')}
-                                        className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-50/80 hover:bg-amber-100/80 text-amber-800 border border-amber-200/80 transition-colors"
+                                        className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-white hover:bg-[#ECFDF5] text-[#475569] hover:text-[#059669] border border-[#E2E8F0] hover:border-[#A7F3D0] transition-colors"
                                     >
                                         {t.simGs1NearExp}
                                     </button>
                                     <button
                                         onClick={() => handleScan('6130005559991')}
-                                        className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200/80 text-slate-700 border border-slate-200 transition-colors"
+                                        className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-white hover:bg-[#ECFDF5] text-[#475569] hover:text-[#059669] border border-[#E2E8F0] hover:border-[#A7F3D0] transition-colors"
                                     >
                                         {t.simUnknown}
                                     </button>
                                     <button
                                         onClick={() => handleScan('3401395376706')}
-                                        className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-teal-50/70 hover:bg-teal-100/80 text-[#0F766E] border border-teal-200/70 transition-colors"
+                                        className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-white hover:bg-[#ECFDF5] text-[#475569] hover:text-[#059669] border border-[#E2E8F0] hover:border-[#A7F3D0] transition-colors"
                                     >
                                         {t.simEanPara}
                                     </button>
@@ -1736,7 +1714,7 @@ export default function App() {
                                                 })
                                             )
                                         }
-                                        className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-violet-50/70 hover:bg-violet-100/80 text-violet-700 border border-violet-200/70 transition-colors"
+                                        className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-white hover:bg-[#ECFDF5] text-[#475569] hover:text-[#059669] border border-[#E2E8F0] hover:border-[#A7F3D0] transition-colors"
                                     >
                                         {t.simJsonQr}
                                     </button>
@@ -1771,12 +1749,12 @@ export default function App() {
                                         }}
                                         placeholder={t.searchPlaceholder}
                                         className={`w-full h-13 bg-white border border-[#E2E8F0] rounded-2xl ${isRtl ? 'pr-12 pl-28' : 'pl-12 pr-28'
-                                            } text-sm font-medium text-[#0F172A] placeholder:text-slate-400 shadow-xs focus:outline-none focus:ring-2 focus:ring-[#0D9488]/25 focus:border-[#0F766E] transition-all`}
+                                            } text-sm font-medium text-[#0F172A] placeholder:text-slate-400 shadow-xs focus:outline-none focus:ring-2 focus:ring-[#059669]/25 focus:border-[#059669] transition-all`}
                                     />
                                     <button
                                         type="submit"
                                         className={`absolute ${isRtl ? 'left-2' : 'right-2'
-                                            } px-4 py-2 rounded-xl bg-[#0F766E] hover:bg-[#0D5D56] text-white text-xs font-semibold shadow-xs transition-colors`}
+                                            } px-4 py-2 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-xs font-semibold shadow-xs transition-colors`}
                                     >
                                         Scan
                                     </button>
@@ -1798,7 +1776,7 @@ export default function App() {
                                                         {m.code} · {m.brand}
                                                     </div>
                                                 </div>
-                                                <div className="font-bold text-sm tabular-nums text-[#0F766E] shrink-0">
+                                                <div className="font-bold text-sm tabular-nums text-[#059669] shrink-0">
                                                     {formatPrice(getFinalPrice(m), settings.currency)}
                                                 </div>
                                             </button>
@@ -1823,7 +1801,7 @@ export default function App() {
                                                         {activeProduct.code}
                                                     </span>
                                                     {Number(activeProduct.stock) <= 5 && (
-                                                        <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                                        <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-white text-[#DC2626] border border-[#DC2626]">
                                                             {t.lowStock}
                                                         </span>
                                                     )}
@@ -1866,13 +1844,13 @@ export default function App() {
                                                                 onChange={(e) => setInlineTagInput(e.target.value)}
                                                                 onBlur={() => setShowInlineTag(false)}
                                                                 placeholder="Tag name..."
-                                                                className="px-2.5 py-0.5 text-xs border border-[#0F766E] rounded-full w-28 focus:outline-none"
+                                                                className="px-2.5 py-0.5 text-xs border border-[#059669] rounded-full w-28 focus:outline-none"
                                                             />
                                                         </form>
                                                     ) : (
                                                         <button
                                                             onClick={() => setShowInlineTag(true)}
-                                                            className="px-2.5 py-1 rounded-full text-xs font-semibold border border-dashed border-slate-300 text-slate-500 hover:border-[#0F766E] hover:text-[#0F766E] transition-colors"
+                                                            className="px-2.5 py-1 rounded-full text-xs font-semibold border border-dashed border-slate-300 text-slate-500 hover:border-[#059669] hover:text-[#059669] transition-colors"
                                                         >
                                                             {t.addTag}
                                                         </button>
@@ -1882,8 +1860,8 @@ export default function App() {
 
                                             {/* Scanned GS1 Live Telemetry Strip */}
                                             {lastParsedScan && (lastParsedScan.lot || lastParsedScan.expiry || lastParsedScan.serial) && (
-                                                <div className="rounded-xl bg-indigo-50/60 border border-indigo-200/70 px-4 py-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
-                                                    <span className="font-bold text-indigo-800 uppercase tracking-wider flex items-center gap-1.5">
+                                                <div className="rounded-xl bg-[#F1F5F9] border border-[#E2E8F0] px-4 py-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
+                                                    <span className="font-bold text-[#059669] uppercase tracking-wider flex items-center gap-1.5">
                                                         <Layers className="w-3.5 h-3.5" /> {t.scannedBatch}
                                                     </span>
                                                     {lastParsedScan.lot && (
@@ -1897,12 +1875,12 @@ export default function App() {
                                                             {(() => {
                                                                 const info = getExpiryStatus(lastParsedScan.expiry, settings.nearExpiryDays);
                                                                 if (info.status === 'expired') {
-                                                                    return <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-sans font-bold">{t.expired}</span>;
+                                                                    return <span className="px-1.5 py-0.5 rounded bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] font-sans font-bold">{t.expired}</span>;
                                                                 }
                                                                 if (info.status === 'near') {
-                                                                    return <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-sans font-bold">{info.days}{t.daysLeft}</span>;
+                                                                    return <span className="px-1.5 py-0.5 rounded bg-white text-[#DC2626] border border-[#DC2626] font-sans font-bold">{info.days}{t.daysLeft}</span>;
                                                                 }
-                                                                return <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-sans font-bold">{t.valid}</span>;
+                                                                return <span className="px-1.5 py-0.5 rounded bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0] font-sans font-bold">{t.valid}</span>;
                                                             })()}
                                                         </span>
                                                     )}
@@ -1940,17 +1918,17 @@ export default function App() {
                                                                         </span>
                                                                         <span className="font-mono text-slate-600">{b.expiry || '—'}</span>
                                                                         {exp.status === 'expired' && (
-                                                                            <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 font-bold text-[11px]">
+                                                                            <span className="px-2 py-0.5 rounded-full bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] font-bold text-[11px]">
                                                                                 {t.expired}
                                                                             </span>
                                                                         )}
                                                                         {exp.status === 'near' && (
-                                                                            <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold text-[11px]">
+                                                                            <span className="px-2 py-0.5 rounded-full bg-white text-[#DC2626] border border-[#DC2626] font-bold text-[11px]">
                                                                                 {exp.days} {t.daysLeft}
                                                                             </span>
                                                                         )}
                                                                         {exp.status === 'valid' && (
-                                                                            <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold text-[11px] border border-emerald-200/60">
+                                                                            <span className="px-2 py-0.5 rounded-full bg-[#ECFDF5] text-[#059669] font-semibold text-[11px] border border-[#A7F3D0]">
                                                                                 {exp.days} {t.daysLeft}
                                                                             </span>
                                                                         )}
@@ -1989,17 +1967,17 @@ export default function App() {
                                                         {t.sellingPrice}
                                                     </span>
                                                     {hasCustomOverride(activeProduct) ? (
-                                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0]">
                                                             {t.customOverride}
                                                         </span>
                                                     ) : (
-                                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#F1F5F9] text-[#475569] border border-[#E2E8F0]">
                                                             {activeProduct.source === 'manual' ? t.manualEntry : t.providerDefault}
                                                         </span>
                                                     )}
                                                 </div>
 
-                                                <div className="text-4xl xl:text-[44px] font-black tabular-nums tracking-tight text-[#0F766E] leading-none py-1">
+                                                <div className="text-4xl xl:text-[44px] font-black tabular-nums tracking-tight text-[#0F172A] leading-none py-1">
                                                     {formatPrice(getFinalPrice(activeProduct), settings.currency)}
                                                 </div>
 
@@ -2017,7 +1995,7 @@ export default function App() {
                                             <div className="space-y-2.5">
                                                 <button
                                                     onClick={() => setEditModalProduct(activeProduct)}
-                                                    className="w-full py-2.5 px-4 rounded-xl bg-[#0F766E] hover:bg-[#0D5D56] text-white text-sm font-semibold shadow-xs inline-flex items-center justify-center gap-2 transition-colors"
+                                                    className="w-full py-2.5 px-4 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-sm font-semibold shadow-xs inline-flex items-center justify-center gap-2 transition-colors"
                                                 >
                                                     <Edit3 className="w-4 h-4" /> {t.editProduct}
                                                 </button>
@@ -2025,13 +2003,7 @@ export default function App() {
                                                     onClick={() => setAddBatchProduct(activeProduct)}
                                                     className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-50 border border-[#E2E8F0] text-[#0F172A] text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
                                                 >
-                                                    <Plus className="w-4 h-4 text-[#0F766E]" /> {t.addBatchBtn}
-                                                </button>
-                                                <button
-                                                    onClick={() => setLabelPreviewProduct(activeProduct)}
-                                                    className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-50 border border-[#E2E8F0] text-[#475569] text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
-                                                >
-                                                    <Printer className="w-4 h-4" /> {t.printLabel}
+                                                    <Plus className="w-4 h-4 text-[#059669]" /> {t.addBatchBtn}
                                                 </button>
                                                 <button
                                                     onClick={() => {
@@ -2055,32 +2027,32 @@ export default function App() {
                                                 <div className="text-xs font-semibold text-slate-500">{t.totalProducts}</div>
                                                 <div className="text-2xl font-extrabold tabular-nums text-[#0F172A] mt-1">{stats.total}</div>
                                             </div>
-                                            <div className="w-10 h-10 rounded-xl bg-teal-50 text-[#0F766E] flex items-center justify-center">
+                                            <div className="w-10 h-10 rounded-xl bg-[#ECFDF5] text-[#059669] flex items-center justify-center">
                                                 <Package className="w-5 h-5" />
                                             </div>
                                         </div>
                                         <div className="bg-white border border-[#E2E8F0] rounded-2xl p-4 shadow-xs flex items-center justify-between">
                                             <div>
                                                 <div className="text-xs font-semibold text-slate-500">{t.lowStockKpi}</div>
-                                                <div className="text-2xl font-extrabold tabular-nums text-amber-700 mt-1">{stats.lowStock}</div>
+                                                <div className="text-2xl font-extrabold tabular-nums text-[#DC2626] mt-1">{stats.lowStock}</div>
                                             </div>
-                                            <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
+                                            <div className="w-10 h-10 rounded-xl bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] flex items-center justify-center">
                                                 <Box className="w-5 h-5" />
                                             </div>
                                         </div>
                                         <div className="bg-white border border-[#E2E8F0] rounded-2xl p-4 shadow-xs flex items-center justify-between">
                                             <div>
                                                 <div className="text-xs font-semibold text-slate-500">{t.expiringSoon}</div>
-                                                <div className="text-2xl font-extrabold tabular-nums text-rose-700 mt-1">{stats.expiringSoon + stats.expiredCount}</div>
+                                                <div className="text-2xl font-extrabold tabular-nums text-[#DC2626] mt-1">{stats.expiringSoon + stats.expiredCount}</div>
                                             </div>
-                                            <div className="w-10 h-10 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
+                                            <div className="w-10 h-10 rounded-xl bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] flex items-center justify-center">
                                                 <Calendar className="w-5 h-5" />
                                             </div>
                                         </div>
                                     </div>
 
                                     <div className="bg-white border border-[#E2E8F0] rounded-2xl p-10 text-center shadow-xs">
-                                        <div className="w-14 h-14 rounded-2xl bg-teal-50 text-[#0F766E] border border-teal-100 flex items-center justify-center mx-auto mb-4">
+                                        <div className="w-14 h-14 rounded-2xl bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0] flex items-center justify-center mx-auto mb-4">
                                             <ScanBarcode className="w-7 h-7" />
                                         </div>
                                         <h2 className="text-lg font-bold text-[#0F172A]">{t.emptyScanTitle}</h2>
@@ -2103,7 +2075,7 @@ export default function App() {
                                                     setActiveProductId(h.productId);
                                                     setLastParsedScan(parseScannedCode(h.code));
                                                 }}
-                                                className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-slate-50/80 hover:bg-teal-50/60 border border-[#E2E8F0] hover:border-teal-200 text-left transition-all"
+                                                className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-slate-50/80 hover:bg-[#ECFDF5] border border-[#E2E8F0] hover:border-[#A7F3D0] text-left transition-all"
                                             >
                                                 <div className="min-w-0 pr-2">
                                                     <div className="text-xs font-bold text-[#0F172A] truncate">{h.name}</div>
@@ -2111,7 +2083,7 @@ export default function App() {
                                                         {h.format} · {h.timestamp}
                                                     </div>
                                                 </div>
-                                                <div className="text-xs font-extrabold tabular-nums text-[#0F766E] shrink-0">
+                                                <div className="text-xs font-extrabold tabular-nums text-[#059669] shrink-0">
                                                     {formatPrice(h.price, settings.currency)}
                                                 </div>
                                             </button>
@@ -2133,9 +2105,9 @@ export default function App() {
                             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
                                 {[
                                     { label: t.totalProducts, val: stats.total, color: 'text-[#0F172A]' },
-                                    { label: t.customPriced, val: stats.customPriced, color: 'text-[#0F766E]' },
-                                    { label: t.expiringSoon, val: stats.expiringSoon + stats.expiredCount, color: 'text-rose-700' },
-                                    { label: t.lowStockKpi, val: stats.lowStock, color: 'text-amber-700' },
+                                    { label: t.customPriced, val: stats.customPriced, color: 'text-[#059669]' },
+                                    { label: t.expiringSoon, val: stats.expiringSoon + stats.expiredCount, color: 'text-[#DC2626]' },
+                                    { label: t.lowStockKpi, val: stats.lowStock, color: 'text-[#DC2626]' },
                                 ].map((kpi, i) => (
                                     <div key={i} className="bg-white border border-[#E2E8F0] rounded-2xl p-4 shadow-xs">
                                         <div className="text-xs font-semibold text-slate-500">{kpi.label}</div>
@@ -2154,7 +2126,7 @@ export default function App() {
                                         onChange={(e) => setInvSearch(e.target.value)}
                                         placeholder={t.searchPlaceholder}
                                         className={`w-full h-10 bg-slate-50 border border-[#E2E8F0] rounded-xl ${isRtl ? 'pr-10 pl-3' : 'pl-10 pr-3'
-                                            } text-sm focus:outline-none focus:ring-2 focus:ring-[#0D9488]/25 focus:border-[#0F766E]`}
+                                            } text-sm focus:outline-none focus:ring-2 focus:ring-[#059669]/25 focus:border-[#059669]`}
                                     />
                                 </div>
                                 <div className="flex flex-wrap items-center gap-2">
@@ -2175,7 +2147,7 @@ export default function App() {
                                                 parsed: { lookupCode: '', format: 'Manual', altCodes: [], gtin: '', lot: '', expiry: '', serial: '', prefill: null },
                                             })
                                         }
-                                        className="h-10 px-4 rounded-xl bg-[#0F766E] hover:bg-[#0D5D56] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs transition-colors"
+                                        className="h-10 px-4 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs transition-colors"
                                     >
                                         <Plus className="w-4 h-4" /> {t.addProduct}
                                     </button>
@@ -2196,7 +2168,7 @@ export default function App() {
                                         <button
                                             key={tag}
                                             onClick={() => setInvTagFilter(invTagFilter === tag ? '' : tag)}
-                                            className={`px-3 py-1 rounded-full text-xs font-semibold border transition-colors ${invTagFilter === tag ? 'bg-[#0F766E] text-white border-[#0F766E]' : 'bg-white text-slate-600 border-[#E2E8F0] hover:border-[#0F766E]'
+                                            className={`px-3 py-1 rounded-full text-xs font-semibold border transition-colors ${invTagFilter === tag ? 'bg-[#ECFDF5] text-[#059669] border-[#059669]' : 'bg-white text-[#475569] border-[#E2E8F0] hover:border-[#059669] hover:text-[#059669]'
                                                 }`}
                                         >
                                             {tag}
@@ -2254,11 +2226,11 @@ export default function App() {
                                                                 {formatPrice(getFinalPrice(p), settings.currency)}
                                                             </div>
                                                             {hasCustomOverride(p) && (
-                                                                <span className="text-[10px] font-bold text-amber-700">{t.customOverride}</span>
+                                                                <span className="text-[10px] font-bold text-[#059669]">{t.customOverride}</span>
                                                             )}
                                                         </td>
                                                         <td className="px-4 py-3.5 text-center">
-                                                            <span className={`inline-block px-2 py-0.5 rounded-md text-xs font-bold tabular-nums ${Number(p.stock) <= 5 ? 'bg-amber-50 text-amber-800 border border-amber-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200/70'}`}>
+                                                            <span className={`inline-block px-2 py-0.5 rounded-md text-xs font-bold tabular-nums ${Number(p.stock) <= 5 ? 'bg-white text-[#DC2626] border border-[#DC2626]' : 'bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0]'}`}>
                                                                 {p.stock}
                                                             </span>
                                                         </td>
@@ -2266,8 +2238,8 @@ export default function App() {
                                                             {earliest ? (
                                                                 <div className="flex items-center gap-1.5">
                                                                     <span className="text-slate-700">{earliest}</span>
-                                                                    {exp.status === 'expired' && <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-sans font-bold text-[10px]">{t.expired}</span>}
-                                                                    {exp.status === 'near' && <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-sans font-bold text-[10px]">{exp.days}d</span>}
+                                                                    {exp.status === 'expired' && <span className="px-1.5 py-0.5 rounded bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] font-sans font-bold text-[10px]">{t.expired}</span>}
+                                                                    {exp.status === 'near' && <span className="px-1.5 py-0.5 rounded bg-white text-[#DC2626] border border-[#DC2626] font-sans font-bold text-[10px]">{exp.days}d</span>}
                                                                 </div>
                                                             ) : (
                                                                 <span className="text-slate-300">—</span>
@@ -2281,7 +2253,7 @@ export default function App() {
                                                                         setLastParsedScan(parseScannedCode(p.code));
                                                                         setActiveView('scan');
                                                                     }}
-                                                                    className="p-1.5 rounded-lg text-slate-400 hover:bg-teal-50 hover:text-[#0F766E] transition-colors"
+                                                                    className="p-1.5 rounded-lg text-slate-400 hover:bg-[#ECFDF5] hover:text-[#059669] transition-colors"
                                                                     title="Open in Scan Counter"
                                                                 >
                                                                     <ScanBarcode className="w-4 h-4" />
@@ -2289,7 +2261,7 @@ export default function App() {
                                                                 <button onClick={() => setEditModalProduct(p)} className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-[#0F172A] transition-colors">
                                                                     <Edit3 className="w-4 h-4" />
                                                                 </button>
-                                                                <button onClick={() => deleteProduct(p)} className="p-1.5 rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors">
+                                                                <button onClick={() => deleteProduct(p)} className="p-1.5 rounded-lg text-[#94A3B8] hover:bg-[#FEF2F2] hover:text-[#DC2626] transition-colors">
                                                                     <Trash2 className="w-4 h-4" />
                                                                 </button>
                                                             </div>
@@ -2319,16 +2291,16 @@ export default function App() {
                             {/* Step Indicator */}
                             <div className="bg-white border border-[#E2E8F0] rounded-2xl p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
                                 <div className="flex items-center gap-2 sm:gap-4 text-xs font-bold">
-                                    <span className="px-3 py-1 rounded-full bg-teal-50 text-[#0F766E] border border-teal-200">{t.step1}</span>
+                                    <span className="px-3 py-1 rounded-full bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0]">{t.step1}</span>
                                     <ArrowRight className="w-3.5 h-3.5 text-slate-300" />
-                                    <span className={`px-3 py-1 rounded-full border ${csvData ? 'bg-teal-50 text-[#0F766E] border-teal-200' : 'bg-slate-50 text-slate-400 border-slate-200'}`}>{t.step2}</span>
+                                    <span className={`px-3 py-1 rounded-full border ${csvData ? 'bg-[#ECFDF5] text-[#059669] border-[#A7F3D0]' : 'bg-slate-50 text-slate-400 border-slate-200'}`}>{t.step2}</span>
                                     <ArrowRight className="w-3.5 h-3.5 text-slate-300" />
-                                    <span className={`px-3 py-1 rounded-full border ${dryRunSummary.ready ? 'bg-teal-50 text-[#0F766E] border-teal-200' : 'bg-slate-50 text-slate-400 border-slate-200'}`}>{t.step3}</span>
+                                    <span className={`px-3 py-1 rounded-full border ${dryRunSummary.ready ? 'bg-[#ECFDF5] text-[#059669] border-[#A7F3D0]' : 'bg-slate-50 text-slate-400 border-slate-200'}`}>{t.step3}</span>
                                 </div>
                                 <div className="flex items-center gap-2">
                                     <button
                                         onClick={() => loadCsvText(SAMPLE_WHOLESALER_CSV, 'wholesaler-alpha-demo.csv')}
-                                        className="px-3 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-[#0F766E] text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                                        className="px-3 py-1.5 rounded-lg bg-[#ECFDF5] hover:bg-[#ECFDF5] text-[#059669] text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
                                     >
                                         <FileSpreadsheet className="w-3.5 h-3.5" /> {t.loadSampleCsv}
                                     </button>
@@ -2345,8 +2317,8 @@ export default function App() {
                             <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-xs">
                                 <h2 className="text-base font-bold text-[#0F172A]">{t.importTitle}</h2>
                                 <p className="text-xs text-[#475569] mt-1">{t.importSub}</p>
-                                <label className="mt-4 flex flex-col items-center justify-center border-2 border-dashed border-[#CBD5E1] hover:border-[#0F766E] rounded-2xl p-8 bg-slate-50/60 cursor-pointer transition-colors">
-                                    <div className="w-11 h-11 rounded-xl bg-teal-50 text-[#0F766E] flex items-center justify-center mb-2.5">
+                                <label className="mt-4 flex flex-col items-center justify-center border-2 border-dashed border-[#94A3B8] hover:border-[#059669] rounded-2xl p-8 bg-slate-50/60 cursor-pointer transition-colors">
+                                    <div className="w-11 h-11 rounded-xl bg-[#ECFDF5] text-[#059669] flex items-center justify-center mb-2.5">
                                         <Upload className="w-5 h-5" />
                                     </div>
                                     <span className="text-sm font-semibold text-[#0F172A]">{csvRawName || t.dropCsv}</span>
@@ -2451,14 +2423,14 @@ export default function App() {
                                                 <div key={f.key}>
                                                     <label className="block text-xs font-semibold text-slate-600 mb-1">
                                                         {f.label}{' '}
-                                                        <span className={f.req ? 'text-rose-600' : 'text-slate-400 font-normal'}>
+                                                        <span className={f.req ? 'text-[#DC2626]' : 'text-slate-400 font-normal'}>
                                                             ({f.req ? t.required : t.optional})
                                                         </span>
                                                     </label>
                                                     <select
                                                         value={colMapping[f.key]}
                                                         onChange={(e) => setColMapping((prev) => ({ ...prev, [f.key]: e.target.value }))}
-                                                        className="w-full h-9 px-2.5 rounded-lg border border-[#E2E8F0] text-xs bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#0D9488]/25"
+                                                        className="w-full h-9 px-2.5 rounded-lg border border-[#E2E8F0] text-xs bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#059669]/25"
                                                     >
                                                         <option value="">{t.ignoreColumn}</option>
                                                         {csvData.headers.map((h, i) => <option key={i} value={String(i)}>{h}</option>)}
@@ -2472,15 +2444,15 @@ export default function App() {
                                             <div className="text-xs font-bold uppercase tracking-wider text-slate-500">{t.dryRunTitle}</div>
                                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
                                                 <div className="bg-white rounded-xl p-3 border border-[#E2E8F0]">
-                                                    <div className="text-2xl font-extrabold tabular-nums text-[#0F766E]">{dryRunSummary.newCount}</div>
+                                                    <div className="text-2xl font-extrabold tabular-nums text-[#059669]">{dryRunSummary.newCount}</div>
                                                     <div className="text-[11px] text-slate-500 font-medium">{t.newToAdd}</div>
                                                 </div>
                                                 <div className="bg-white rounded-xl p-3 border border-[#E2E8F0]">
-                                                    <div className="text-2xl font-extrabold tabular-nums text-indigo-700">{dryRunSummary.updateCount}</div>
+                                                    <div className="text-2xl font-extrabold tabular-nums text-[#0F172A]">{dryRunSummary.updateCount}</div>
                                                     <div className="text-[11px] text-slate-500 font-medium">{t.pricesToUpdate}</div>
                                                 </div>
                                                 <div className="bg-white rounded-xl p-3 border border-[#E2E8F0]">
-                                                    <div className="text-2xl font-extrabold tabular-nums text-emerald-700">{dryRunSummary.customPreserved}</div>
+                                                    <div className="text-2xl font-extrabold tabular-nums text-[#059669]">{dryRunSummary.customPreserved}</div>
                                                     <div className="text-[11px] text-slate-500 font-medium">{t.customPreserved}</div>
                                                 </div>
                                                 <div className="bg-white rounded-xl p-3 border border-[#E2E8F0]">
@@ -2493,14 +2465,14 @@ export default function App() {
                                                     type="checkbox"
                                                     checked={updateExistingNames}
                                                     onChange={(e) => setUpdateExistingNames(e.target.checked)}
-                                                    className="rounded border-slate-300 text-[#0F766E]"
+                                                    className="rounded border-slate-300 text-[#059669]"
                                                 />
                                                 {t.updateNamesCheck}
                                             </label>
                                             <button
                                                 disabled={!dryRunSummary.ready}
                                                 onClick={executeCsvImport}
-                                                className="px-5 py-2.5 rounded-xl bg-[#0F766E] hover:bg-[#0D5D56] disabled:opacity-40 text-white text-sm font-bold inline-flex items-center gap-2 shadow-xs transition-colors"
+                                                className="px-5 py-2.5 rounded-xl bg-[#059669] hover:bg-[#047857] disabled:opacity-40 text-white text-sm font-bold inline-flex items-center gap-2 shadow-xs transition-colors"
                                             >
                                                 <CheckCircle2 className="w-4 h-4" /> {t.runImport}
                                             </button>
@@ -2549,7 +2521,7 @@ export default function App() {
                                 <div>
                                     <div className="flex justify-between items-center mb-1.5">
                                         <label className="text-xs font-semibold text-slate-600">{t.maxDelayLabel}</label>
-                                        <span className="text-xs font-mono font-bold text-[#0F766E]">{settings.maxDelayMs} ms</span>
+                                        <span className="text-xs font-mono font-bold text-[#059669]">{settings.maxDelayMs} ms</span>
                                     </div>
                                     <input
                                         type="range"
@@ -2558,7 +2530,7 @@ export default function App() {
                                         step={5}
                                         value={settings.maxDelayMs}
                                         onChange={(e) => setSettings((s) => ({ ...s, maxDelayMs: Number(e.target.value) }))}
-                                        className="w-full accent-[#0F766E]"
+                                        className="w-full accent-[#059669]"
                                     />
                                 </div>
 
@@ -2569,7 +2541,7 @@ export default function App() {
                                     </div>
                                     <button
                                         onClick={() => setSettings((s) => ({ ...s, azertyFix: !s.azertyFix }))}
-                                        className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${settings.azertyFix ? 'bg-[#0F766E]' : 'bg-slate-300'}`}
+                                        className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${settings.azertyFix ? 'bg-[#059669]' : 'bg-slate-300'}`}
                                     >
                                         <div className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${settings.azertyFix ? 'translate-x-5' : 'translate-x-0'}`} />
                                     </button>
@@ -2579,7 +2551,7 @@ export default function App() {
                                     <div className="text-sm font-bold text-[#0F172A]">{t.audioLabel}</div>
                                     <button
                                         onClick={() => setSettings((s) => ({ ...s, audioEnabled: !s.audioEnabled }))}
-                                        className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${settings.audioEnabled ? 'bg-[#0F766E]' : 'bg-slate-300'}`}
+                                        className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${settings.audioEnabled ? 'bg-[#059669]' : 'bg-slate-300'}`}
                                     >
                                         <div className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${settings.audioEnabled ? 'translate-x-5' : 'translate-x-0'}`} />
                                     </button>
@@ -2597,7 +2569,7 @@ export default function App() {
                                         {backupDir && (
                                             <button
                                                 onClick={() => getPharmaApi().openBackupDir()}
-                                                className="text-[11px] font-bold text-[#0F766E] hover:underline"
+                                                className="text-[11px] font-bold text-[#059669] hover:underline"
                                             >
                                                 {t.openBackupFolder}
                                             </button>
@@ -2607,7 +2579,7 @@ export default function App() {
                                         <button
                                             disabled={backupBusy}
                                             onClick={handleBackupNow}
-                                            className="px-4 py-2 rounded-xl bg-[#0F766E] hover:bg-[#0D5D56] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-2 shadow-xs transition-colors"
+                                            className="px-4 py-2 rounded-xl bg-[#059669] hover:bg-[#047857] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-2 shadow-xs transition-colors"
                                         >
                                             <ShieldCheck className="w-4 h-4" /> {t.backupNow}
                                         </button>
@@ -2621,7 +2593,7 @@ export default function App() {
                                     </div>
                                 </div>
                                 <div className="flex flex-wrap gap-3">
-                                    <button onClick={exportFullBackup} className="px-4 py-2.5 rounded-xl bg-[#0F766E] hover:bg-[#0D5D56] text-white text-xs font-bold inline-flex items-center gap-2 shadow-xs">
+                                    <button onClick={exportFullBackup} className="px-4 py-2.5 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-xs font-bold inline-flex items-center gap-2 shadow-xs">
                                         <Download className="w-4 h-4" /> {t.exportBackup}
                                     </button>
                                     <label className="px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 border border-[#E2E8F0] text-slate-700 text-xs font-bold inline-flex items-center gap-2 cursor-pointer">
@@ -2673,7 +2645,7 @@ export default function App() {
                                                 },
                                             })
                                         }
-                                        className="px-4 py-2 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 text-xs font-bold inline-flex items-center gap-1.5 hover:bg-amber-100"
+                                        className="px-4 py-2 rounded-xl bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] text-xs font-bold inline-flex items-center gap-1.5 hover:border-[#DC2626] hover:text-[#B91C1C] transition-colors"
                                     >
                                         <RotateCcw className="w-3.5 h-3.5" /> {t.resetDemo}
                                     </button>
@@ -2694,7 +2666,7 @@ export default function App() {
                                                 },
                                             })
                                         }
-                                        className="px-4 py-2 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold inline-flex items-center gap-1.5 hover:bg-rose-100"
+                                        className="px-4 py-2 rounded-xl bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] text-xs font-bold inline-flex items-center gap-1.5 hover:border-[#DC2626] hover:text-[#B91C1C] transition-colors"
                                     >
                                         <Trash2 className="w-3.5 h-3.5" /> {t.clearAll}
                                     </button>
@@ -2725,44 +2697,6 @@ export default function App() {
                 <AddBatchModal product={addBatchProduct} t={t} onClose={() => setAddBatchProduct(null)} onSave={saveSingleBatch} />
             )}
 
-            {/* Print Shelf Label Preview Modal */}
-            {labelPreviewProduct && (
-                <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-[2px] z-50 flex items-center justify-center p-4">
-                    <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl max-w-md w-full overflow-hidden">
-                        <div className="px-5 py-4 border-b border-[#E2E8F0] flex items-center justify-between">
-                            <h3 className="font-bold text-sm text-[#0F172A]">{t.labelPreviewTitle}</h3>
-                            <button onClick={() => setLabelPreviewProduct(null)} className="text-slate-400 hover:text-slate-700"><X className="w-5 h-5" /></button>
-                        </div>
-                        <div className="p-6 bg-slate-50">
-                            <div className="border-2 border-black rounded-xl p-5 bg-white text-center space-y-2.5 shadow-xs">
-                                <div className="text-base font-extrabold text-black leading-tight">{labelPreviewProduct.name}</div>
-                                <div className="text-[11px] text-slate-600">{labelPreviewProduct.brand}</div>
-                                <div className="text-4xl font-black tabular-nums text-black py-1.5 tracking-tight">
-                                    {formatPrice(getFinalPrice(labelPreviewProduct), settings.currency)}
-                                </div>
-                                {/* Crisp decorative monochrome barcode bars */}
-                                <div className="flex justify-center items-end gap-[2px] h-10 pt-1">
-                                    {labelPreviewProduct.code.split('').slice(0, 22).map((ch, idx) => (
-                                        <div
-                                            key={idx}
-                                            className="bg-black"
-                                            style={{ width: (ch.charCodeAt(0) % 3) + 1.5, height: idx % 4 === 0 ? '100%' : '82%' }}
-                                        />
-                                    ))}
-                                </div>
-                                <div className="font-mono text-[11px] tracking-widest text-black">{labelPreviewProduct.code}</div>
-                            </div>
-                        </div>
-                        <div className="px-5 py-3.5 bg-white border-t border-[#E2E8F0] flex justify-end gap-2">
-                            <button onClick={() => setLabelPreviewProduct(null)} className="px-4 py-2 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100">{t.close}</button>
-                            <button onClick={() => window.print()} className="px-4 py-2 rounded-lg bg-[#0F766E] text-white text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[#0D5D56]">
-                                <Printer className="w-3.5 h-3.5" /> {t.printNow}
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
             {/* Confirmation Dialog */}
             {confirmDialog && (
                 <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-[2px] z-50 flex items-center justify-center p-4">
@@ -2773,7 +2707,7 @@ export default function App() {
                             <button onClick={() => setConfirmDialog(null)} className="px-4 py-2 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100">{t.cancel}</button>
                             <button
                                 onClick={confirmDialog.onConfirm}
-                                className={`px-4 py-2 rounded-lg text-xs font-bold text-white ${confirmDialog.danger ? 'bg-rose-600 hover:bg-rose-700' : 'bg-[#0F766E] hover:bg-[#0D5D56]'}`}
+                                className={`px-4 py-2 rounded-lg text-xs font-bold text-white ${confirmDialog.danger ? 'bg-[#DC2626] hover:bg-[#B91C1C]' : 'bg-[#059669] hover:bg-[#047857]'}`}
                             >
                                 {t.confirmAction}
                             </button>
@@ -2785,7 +2719,11 @@ export default function App() {
             {/* Toast */}
             {toast && (
                 <div className="fixed bottom-5 right-5 z-50 bg-[#0F172A] text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-lg flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                    {toast.type === 'error' ? (
+                        <AlertTriangle className="w-4 h-4 text-[#FECACA]" />
+                    ) : (
+                        <CheckCircle2 className="w-4 h-4 text-[#A7F3D0]" />
+                    )}
                     <span>{toast.msg}</span>
                 </div>
             )}
@@ -2826,7 +2764,7 @@ function QuickAddModal({ parsed, currency, t, onClose, onSave }) {
                     <div>
                         <div className="flex items-center gap-2">
                             <h3 className="font-bold text-sm text-[#0F172A]">{t.quickAddTitle}</h3>
-                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-50 border border-indigo-200 text-indigo-700">
+                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#F1F5F9] border border-[#E2E8F0] text-[#334155]">
                                 {parsed?.format || 'Manual'}
                             </span>
                         </div>
@@ -2842,11 +2780,11 @@ function QuickAddModal({ parsed, currency, t, onClose, onSave }) {
                     </div>
                     <div className="sm:col-span-2">
                         <label className="block text-xs font-semibold text-slate-600 mb-1">{t.productName} *</label>
-                        <input ref={nameRef} type="text" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Ibuprofen 400mg Tabs" className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm focus:outline-none focus:ring-2 focus:ring-[#0D9488]/25 focus:border-[#0F766E]" />
+                        <input ref={nameRef} type="text" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Ibuprofen 400mg Tabs" className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm focus:outline-none focus:ring-2 focus:ring-[#059669]/25 focus:border-[#059669]" />
                     </div>
                     <div>
                         <label className="block text-xs font-semibold text-slate-600 mb-1">{t.sellingPrice} ({currency}) *</label>
-                        <input type="number" step="0.01" required value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-[#0D9488]/25 focus:border-[#0F766E]" />
+                        <input type="number" step="0.01" required value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-[#059669]/25 focus:border-[#059669]" />
                     </div>
                     <div>
                         <label className="block text-xs font-semibold text-slate-600 mb-1">{t.initialStock}</label>
@@ -2872,7 +2810,7 @@ function QuickAddModal({ parsed, currency, t, onClose, onSave }) {
 
                 <div className="px-6 py-3.5 bg-slate-50 border-t border-[#E2E8F0] flex justify-end gap-2">
                     <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-200/70">{t.cancel}</button>
-                    <button type="submit" className="px-5 py-2 rounded-lg bg-[#0F766E] hover:bg-[#0D5D56] text-white text-xs font-bold shadow-xs">{t.saveProduct}</button>
+                    <button type="submit" className="px-5 py-2 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-xs font-bold shadow-xs">{t.saveProduct}</button>
                 </div>
             </form>
         </div>
@@ -2914,7 +2852,7 @@ function AddBatchModal({ product, t, onClose, onSave }) {
                 </div>
                 <div className="px-5 py-3.5 bg-slate-50 border-t border-[#E2E8F0] flex justify-end gap-2">
                     <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-200/70">{t.cancel}</button>
-                    <button type="submit" className="px-5 py-2 rounded-lg bg-[#0F766E] hover:bg-[#0D5D56] text-white text-xs font-bold">{t.saveProduct}</button>
+                    <button type="submit" className="px-5 py-2 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-xs font-bold">{t.saveProduct}</button>
                 </div>
             </form>
         </div>
@@ -2975,14 +2913,14 @@ function EditProductModal({ product, batches, currency, t, onClose, onSave }) {
                         </div>
                         <div>
                             <div className="flex items-center justify-between mb-1">
-                                <label className="text-xs font-bold text-[#0F766E]">{t.customOverride} ({currency})</label>
+                                <label className="text-xs font-bold text-[#059669]">{t.customOverride} ({currency})</label>
                                 {form.customPriceInput !== '' && (
-                                    <button type="button" onClick={() => setForm({ ...form, customPriceInput: '' })} className="text-[10px] font-bold text-slate-400 hover:text-rose-600">
+                                    <button type="button" onClick={() => setForm({ ...form, customPriceInput: '' })} className="text-[10px] font-bold text-slate-400 hover:text-[#DC2626]">
                                         {t.resetToProvider}
                                     </button>
                                 )}
                             </div>
-                            <input type="number" step="0.01" value={form.customPriceInput} onChange={(e) => setForm({ ...form, customPriceInput: e.target.value })} placeholder={`Default: ${form.providerPrice}`} className="w-full h-10 px-3 rounded-xl border border-[#0F766E] text-sm font-bold tabular-nums bg-teal-50/40" />
+                            <input type="number" step="0.01" value={form.customPriceInput} onChange={(e) => setForm({ ...form, customPriceInput: e.target.value })} placeholder={`Default: ${form.providerPrice}`} className="w-full h-10 px-3 rounded-xl border border-[#059669] text-sm font-bold tabular-nums bg-[#ECFDF5]" />
                         </div>
                         <div className="sm:col-span-2">
                             <label className="block text-xs font-semibold text-slate-600 mb-1">{t.tagsComma}</label>
@@ -3000,7 +2938,7 @@ function EditProductModal({ product, batches, currency, t, onClose, onSave }) {
                             <button
                                 type="button"
                                 onClick={() => setLocalBatches((prev) => [...prev, { id: `b-${Date.now()}`, productId: product.id, lot: '', expiry: '', serial: '', qty: 0 }])}
-                                className="text-xs font-bold text-[#0F766E] hover:underline"
+                                className="text-xs font-bold text-[#059669] hover:underline"
                             >
                                 + {t.addBatchBtn}
                             </button>
@@ -3009,7 +2947,7 @@ function EditProductModal({ product, batches, currency, t, onClose, onSave }) {
                             <div key={b.id} className="grid grid-cols-12 gap-2 items-center">
                                 <input type="text" placeholder="Lot #" value={b.lot} onChange={(e) => setLocalBatches((prev) => prev.map((x, idx) => (idx === i ? { ...x, lot: e.target.value } : x)))} className="col-span-5 h-9 px-2.5 rounded-lg border border-[#E2E8F0] text-xs font-mono" />
                                 <input type="date" value={b.expiry} onChange={(e) => setLocalBatches((prev) => prev.map((x, idx) => (idx === i ? { ...x, expiry: e.target.value } : x)))} className="col-span-6 h-9 px-2 rounded-lg border border-[#E2E8F0] text-xs font-mono" />
-                                <button type="button" onClick={() => setLocalBatches((prev) => prev.filter((_, idx) => idx !== i))} className="col-span-1 text-slate-400 hover:text-rose-600 flex justify-center">
+                                <button type="button" onClick={() => setLocalBatches((prev) => prev.filter((_, idx) => idx !== i))} className="col-span-1 text-slate-400 hover:text-[#DC2626] flex justify-center">
                                     <Trash2 className="w-4 h-4" />
                                 </button>
                             </div>
@@ -3019,7 +2957,7 @@ function EditProductModal({ product, batches, currency, t, onClose, onSave }) {
 
                 <div className="px-6 py-3.5 bg-slate-50 border-t border-[#E2E8F0] flex justify-end gap-2">
                     <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-200/70">{t.cancel}</button>
-                    <button type="submit" className="px-5 py-2 rounded-lg bg-[#0F766E] hover:bg-[#0D5D56] text-white text-xs font-bold shadow-xs">{t.saveProduct}</button>
+                    <button type="submit" className="px-5 py-2 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-xs font-bold shadow-xs">{t.saveProduct}</button>
                 </div>
             </form>
         </div>
