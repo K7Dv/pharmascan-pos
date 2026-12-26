@@ -8,13 +8,24 @@ contextBridge.exposeInMainWorld('pharmaAPI', {
   listProducts: () => ipcRenderer.invoke('pharma:products:list'),
   saveProducts: (items) => ipcRenderer.invoke('pharma:products:save', items),
   upsertProduct: (product) => ipcRenderer.invoke('pharma:products:upsert', product),
+  saveProductAtomic: (product, options) =>
+    ipcRenderer.invoke('pharma:products:saveAtomic', product, options),
   deleteProduct: (id) => ipcRenderer.invoke('pharma:products:delete', id),
+  deleteProductAtomic: (id) => ipcRenderer.invoke('pharma:products:deleteAtomic', id),
+  adjustProductStock: (productId, delta) =>
+    ipcRenderer.invoke('pharma:products:adjustStock', productId, delta),
+  previewImportProducts: (rows) =>
+    ipcRenderer.invoke('pharma:products:previewImport', rows),
   importProductsUpsert: (rows, options) =>
     ipcRenderer.invoke('pharma:products:importUpsert', rows, options),
 
   // Batches
   listBatches: () => ipcRenderer.invoke('pharma:batches:list'),
   saveBatches: (items) => ipcRenderer.invoke('pharma:batches:save', items),
+  addBatch: (productId, batchData) =>
+    ipcRenderer.invoke('pharma:batches:add', productId, batchData),
+  adjustBatchQty: (batchId, delta) =>
+    ipcRenderer.invoke('pharma:batches:adjustQty', batchId, delta),
 
   // Provider Mappings
   listProviderMappings: () => ipcRenderer.invoke('pharma:mappings:list'),
@@ -23,17 +34,21 @@ contextBridge.exposeInMainWorld('pharmaAPI', {
   // Sales
   listSales: () => ipcRenderer.invoke('pharma:sales:list'),
   getRecentSales: (limit) => ipcRenderer.invoke('pharma:sales:recent', limit),
-  createSale: (sale, items) => ipcRenderer.invoke('pharma:sales:create', sale, items),
   completeSale: (payload) => ipcRenderer.invoke('pharma:sales:complete', payload),
+  getTodaySalesSummary: (localDateStr) =>
+    ipcRenderer.invoke('pharma:sales:todaySummary', localDateStr),
 
   // Scan History
   listScanHistory: () => ipcRenderer.invoke('pharma:history:list'),
   saveScanHistory: (items) => ipcRenderer.invoke('pharma:history:save', items),
+  recordScanHistory: (entry) => ipcRenderer.invoke('pharma:history:record', entry),
 
   // Settings & Demo Flag
   getSettings: () => ipcRenderer.invoke('pharma:settings:get'),
   saveSettings: (settings) => ipcRenderer.invoke('pharma:settings:save', settings),
   setDemoFlag: (isDemoData) => ipcRenderer.invoke('pharma:meta:setDemo', isDemoData),
+  resetDemoData: () => ipcRenderer.invoke('pharma:meta:resetDemo'),
+  clearAllData: () => ipcRenderer.invoke('pharma:meta:clearAll'),
 
   // Backups
   getBackupDir: () => ipcRenderer.invoke('pharma:backup:dir'),
@@ -41,4 +56,5 @@ contextBridge.exposeInMainWorld('pharmaAPI', {
   openBackupDir: () => ipcRenderer.invoke('pharma:backup:openDir'),
   backupNow: () => ipcRenderer.invoke('pharma:backup:now'),
   restoreBackup: (explicitPath) => ipcRenderer.invoke('pharma:backup:restore', explicitPath),
+  restoreJsonState: (snapshot) => ipcRenderer.invoke('pharma:backup:restoreJson', snapshot),
 });

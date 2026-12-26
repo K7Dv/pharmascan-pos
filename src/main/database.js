@@ -37,6 +37,63 @@ function roundMoney(n) {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 }
 
+function parseNumericImportValue(value) {
+  if (value === null || value === undefined || value === '') return NaN;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : NaN;
+  let s = String(value).replace(/\u00A0|\s/g, '').trim();
+  if (!s) return NaN;
+  const hasComma = s.includes(',');
+  const hasDot = s.includes('.');
+  if (hasComma && hasDot) {
+    if (s.lastIndexOf(',') > s.lastIndexOf('.')) {
+      s = s.replace(/\./g, '').replace(',', '.');
+    } else {
+      s = s.replace(/,/g, '');
+    }
+  } else if (hasComma) {
+    s = s.replace(',', '.');
+  }
+  const num = Number(s);
+  return Number.isFinite(num) ? num : NaN;
+}
+
+function formatLocalDate(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function parseImportRow(raw) {
+  const code = String(raw?.code || '').trim();
+  const name = String(raw?.name || '').trim();
+  const providerPrice = parseNumericImportValue(raw?.providerPrice ?? raw?.price);
+  if (!code || !name || !Number.isFinite(providerPrice)) {
+    return { valid: false };
+  }
+  const parsedPurchase = parseNumericImportValue(raw?.purchasePrice);
+  const purchasePrice = Number.isFinite(parsedPurchase) ? parsedPurchase : null;
+  const parsedStock = parseNumericImportValue(raw?.stock);
+  const stockVal = Number.isFinite(parsedStock) ? clampStockInt(parsedStock) : 0;
+  return {
+    valid: true,
+    code,
+    name,
+    providerPrice,
+    purchasePrice,
+    dci: String(raw?.dci || '').trim(),
+    brand: String(raw?.brand || '').trim(),
+    tags: normalizeStringArray(raw?.tags),
+    lot: String(raw?.lot || '').trim(),
+    expiryDate: String(raw?.expiry ?? raw?.expiryDate ?? '').trim(),
+    serial: String(raw?.serial || '').trim(),
+    stockVal,
+    notes: String(raw?.notes || '').trim(),
+    altCodes: deriveAltCodes(code, raw?.altCodes),
+    format: String(raw?.format || inferCodeFormat(code)),
+  };
+}
+
 const FEFO_ORDER_SQL = `
   CASE WHEN expiry_date IS NULL OR TRIM(expiry_date) = '' THEN 1 ELSE 0 END ASC,
   expiry_date ASC,
@@ -367,7 +424,7 @@ function reconcileBatchStocks(db) {
       } else if (productStock > 0) {
         const earliest = earliestBatchStmt.get(prod.id);
         if (earliest) {
-          setBatchQtyStmt.run(productStock, earliest.id);
+          setBatchQtyStmt.run(clampStockInt(productStock), earliest.id);
           deleteOtherZeroStmt.run(prod.id, earliest.id);
         }
       } else {
@@ -464,9 +521,9 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
   }
 
   function replaceProductBatchesInternal(productId, batchList) {
-    const validBatches = (Array.isArray(batchList) ? batchList : []).filter(
-      (b) => toFiniteNumber(b?.qty, 0) > 0
-    );
+    const validBatches = (Array.isArray(batchList) ? batchList : [])
+      .map((b) => ({ ...b, qty: clampStockInt(b?.qty) }))
+      .filter((b) => b.qty > 0);
     const upsertBatchStmt = db.prepare(`
       INSERT INTO batches (id, product_id, lot, expiry_date, serial, qty)
       VALUES (?, ?, ?, ?, ?, ?)
@@ -488,7 +545,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
         String(raw.lot || '').trim(),
         String(raw.expiry ?? raw.expiryDate ?? '').trim(),
         String(raw.serial || '').trim(),
-        toFiniteNumber(raw.qty, 0)
+        raw.qty
       );
     }
     for (const row of existingRows) {
@@ -533,7 +590,9 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
   }
 
   function saveBatchesInternal(items) {
-    const validItems = items.filter((raw) => toFiniteNumber(raw?.qty, 0) > 0);
+    const validItems = items
+      .map((raw) => ({ ...raw, qty: clampStockInt(raw?.qty) }))
+      .filter((raw) => raw.qty > 0);
     const affectedProductIds = new Set(
       db.prepare('SELECT DISTINCT product_id FROM batches').all().map((r) => r.product_id)
     );
@@ -559,7 +618,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
         String(raw.lot || '').trim(),
         String(raw.expiry ?? raw.expiryDate ?? '').trim(),
         String(raw.serial || '').trim(),
-        toFiniteNumber(raw.qty, 0)
+        raw.qty
       );
     }
     deleteMissingIds(db, 'batches', keepIds);
@@ -628,6 +687,230 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
     return { deleted: info.changes > 0 };
   }
 
+  function saveProductAtomic(product, options = {}) {
+    if (!product || typeof product !== 'object') {
+      return {
+        ok: false,
+        errorCode: 'INVALID_PRODUCT',
+        message: 'Product code and name are required',
+        state: getAllState(),
+      };
+    }
+    const cleanCode = String(product.code || '').trim();
+    const cleanName = String(product.name || '').trim();
+    if (!cleanCode || !cleanName) {
+      return {
+        ok: false,
+        errorCode: 'INVALID_PRODUCT',
+        message: 'Product code and name are required',
+        state: getAllState(),
+      };
+    }
+
+    const id = String(product.id || makeId('p'));
+    withTransaction(getDb(), () => {
+      const initialStock = clampStockInt(product.stock);
+      upsertProductStmt().run(
+        id,
+        cleanCode,
+        JSON.stringify(Array.isArray(product.altCodes) ? product.altCodes : deriveAltCodes(cleanCode)),
+        String(product.format || inferCodeFormat(cleanCode)),
+        cleanName,
+        String(product.dci || '').trim(),
+        String(product.brand || '').trim(),
+        JSON.stringify(normalizeStringArray(product.tags)),
+        toNullableNumber(product.purchasePrice),
+        toFiniteNumber(product.providerPrice, 0),
+        toNullableNumber(product.customPrice),
+        initialStock,
+        String(product.source || 'manual'),
+        String(product.notes || ''),
+        String(product.updatedAt || new Date().toISOString())
+      );
+      if (Array.isArray(product.batches)) {
+        replaceProductBatchesInternal(id, product.batches);
+      }
+      syncProductStockInternal(id, initialStock);
+      if (options.clearDemoFlag === true) {
+        setSettingRaw(db, RESERVED_IS_DEMO, false);
+      }
+      markInitialized(db);
+    });
+
+    const row = getDb().prepare('SELECT * FROM products WHERE id = ?').get(id);
+    return {
+      ok: true,
+      product: row ? mapProductRow(row) : null,
+      state: getAllState(),
+    };
+  }
+
+  function deleteProductAtomic(id) {
+    const cleanId = String(id || '');
+    const info = withTransaction(getDb(), () => {
+      db.prepare("DELETE FROM scan_history WHERE product_id = ? AND format != 'Sale'").run(cleanId);
+      const delInfo = db.prepare('DELETE FROM products WHERE id = ?').run(cleanId);
+      markInitialized(db);
+      return delInfo;
+    });
+    return {
+      ok: true,
+      deleted: info.changes > 0,
+      state: getAllState(),
+    };
+  }
+
+  function addBatchAtomic(productId, batchData) {
+    const cleanPid = String(productId || '');
+    const qty = clampStockInt(batchData?.qty);
+    if (qty <= 0) {
+      return {
+        ok: false,
+        errorCode: 'INVALID_QTY',
+        message: 'Batch quantity must be a positive integer',
+        state: getAllState(),
+      };
+    }
+
+    let insertedRow = null;
+    let notFound = false;
+    withTransaction(getDb(), () => {
+      const exists = db.prepare('SELECT id FROM products WHERE id = ?').get(cleanPid);
+      if (!exists) {
+        notFound = true;
+        return;
+      }
+      const batchId = String(batchData?.id || makeId('b'));
+      db.prepare(`
+        INSERT INTO batches (id, product_id, lot, expiry_date, serial, qty)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(
+        batchId,
+        cleanPid,
+        String(batchData?.lot || '').trim(),
+        String(batchData?.expiry ?? batchData?.expiryDate ?? '').trim(),
+        String(batchData?.serial || '').trim(),
+        qty
+      );
+      syncProductStockInternal(cleanPid, 0);
+      db.prepare('UPDATE products SET updated_at = ? WHERE id = ?').run(
+        new Date().toISOString(),
+        cleanPid
+      );
+      markInitialized(db);
+      insertedRow = db.prepare('SELECT * FROM batches WHERE id = ?').get(batchId);
+    });
+
+    if (notFound) {
+      return {
+        ok: false,
+        errorCode: 'PRODUCT_NOT_FOUND',
+        message: 'Product not found',
+        state: getAllState(),
+      };
+    }
+    return {
+      ok: true,
+      batch: insertedRow ? mapBatchRow(insertedRow) : null,
+      state: getAllState(),
+    };
+  }
+
+  function adjustBatchQtyAtomic(batchId, delta) {
+    if (typeof delta !== 'number' || !Number.isInteger(delta)) {
+      return {
+        ok: false,
+        errorCode: 'INVALID_QTY',
+        message: 'Delta must be an integer',
+        state: getAllState(),
+      };
+    }
+    const cleanBid = String(batchId || '');
+    let notFound = false;
+    let newQty = 0;
+
+    withTransaction(getDb(), () => {
+      const batch = db.prepare('SELECT * FROM batches WHERE id = ?').get(cleanBid);
+      if (!batch) {
+        notFound = true;
+        return;
+      }
+      newQty = Math.max(0, clampStockInt(batch.qty) + delta);
+      if (newQty === 0) {
+        db.prepare('DELETE FROM batches WHERE id = ?').run(cleanBid);
+      } else {
+        db.prepare('UPDATE batches SET qty = ? WHERE id = ?').run(newQty, cleanBid);
+      }
+      syncProductStockInternal(batch.product_id, 0);
+      db.prepare('UPDATE products SET updated_at = ? WHERE id = ?').run(
+        new Date().toISOString(),
+        batch.product_id
+      );
+      markInitialized(db);
+    });
+
+    if (notFound) {
+      return {
+        ok: false,
+        errorCode: 'BATCH_NOT_FOUND',
+        message: 'Batch not found',
+        state: getAllState(),
+      };
+    }
+    return {
+      ok: true,
+      deleted: newQty === 0,
+      qty: newQty,
+      state: getAllState(),
+    };
+  }
+
+  function adjustProductStockAtomic(productId, delta) {
+    if (typeof delta !== 'number' || !Number.isInteger(delta)) {
+      return {
+        ok: false,
+        errorCode: 'INVALID_QTY',
+        message: 'Delta must be an integer',
+        state: getAllState(),
+      };
+    }
+    const cleanPid = String(productId || '');
+    let failure = null;
+    let newStock = 0;
+
+    withTransaction(getDb(), () => {
+      const product = db.prepare('SELECT id, stock FROM products WHERE id = ?').get(cleanPid);
+      if (!product) {
+        failure = { errorCode: 'PRODUCT_NOT_FOUND', message: 'Product not found' };
+        return;
+      }
+      const activeCount = Number(
+        db
+          .prepare('SELECT COUNT(*) AS cnt FROM batches WHERE product_id = ? AND qty > 0')
+          .get(cleanPid).cnt || 0
+      );
+      if (activeCount > 0) {
+        failure = {
+          errorCode: 'PRODUCT_HAS_BATCHES',
+          message: 'Cannot adjust total stock directly when batches exist',
+        };
+        return;
+      }
+      newStock = Math.max(0, clampStockInt(product.stock) + delta);
+      db.prepare('UPDATE products SET stock = ?, updated_at = ? WHERE id = ?').run(
+        newStock,
+        new Date().toISOString(),
+        cleanPid
+      );
+      markInitialized(db);
+    });
+
+    if (failure) {
+      return { ok: false, ...failure, state: getAllState() };
+    }
+    return { ok: true, stock: newStock, state: getAllState() };
+  }
+
   function listBatches() {
     return getDb()
       .prepare('SELECT * FROM batches ORDER BY rowid ASC')
@@ -655,33 +938,91 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
       .map(mapProviderMappingRow);
   }
 
+  function saveProviderMappingsInternal(items) {
+    const stmt = db.prepare(`
+      INSERT INTO provider_mappings (id, name, mapping)
+      VALUES (?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        name = excluded.name,
+        mapping = excluded.mapping
+    `);
+    const keepIds = new Set();
+    for (const raw of items) {
+      const id = String(raw.id || makeId('pm'));
+      keepIds.add(id);
+      stmt.run(id, String(raw.name || '').trim(), JSON.stringify(raw.mapping || {}));
+    }
+    deleteMissingIds(db, 'provider_mappings', keepIds);
+    markInitialized(db);
+  }
+
   function saveProviderMappings(items) {
     if (!Array.isArray(items)) throw new TypeError('Provider mappings payload must be an array');
-    withTransaction(getDb(), () => {
-      const stmt = db.prepare(`
-        INSERT INTO provider_mappings (id, name, mapping)
-        VALUES (?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-          name = excluded.name,
-          mapping = excluded.mapping
-      `);
-      const keepIds = new Set();
-      for (const raw of items) {
-        const id = String(raw.id || makeId('pm'));
-        keepIds.add(id);
-        stmt.run(id, String(raw.name || '').trim(), JSON.stringify(raw.mapping || {}));
-      }
-      deleteMissingIds(db, 'provider_mappings', keepIds);
-      markInitialized(db);
-    });
+    withTransaction(getDb(), () => saveProviderMappingsInternal(items));
     return listProviderMappings();
   }
 
   function listScanHistory() {
     return getDb()
-      .prepare('SELECT * FROM scan_history ORDER BY scanned_at DESC, rowid ASC')
+      .prepare('SELECT * FROM scan_history ORDER BY scanned_at DESC, rowid DESC')
       .all()
       .map(mapScanHistoryRow);
+  }
+
+  function recordScanHistory(entry) {
+    if (!entry || typeof entry !== 'object') {
+      throw new TypeError('Scan history entry must be an object');
+    }
+    withTransaction(getDb(), () => {
+      const format = String(entry.format || 'Unknown');
+      const candidatePid = entry.productId ? String(entry.productId) : null;
+      const validPid =
+        candidatePid && db.prepare('SELECT 1 FROM products WHERE id = ?').get(candidatePid)
+          ? candidatePid
+          : null;
+
+      if (validPid && format !== 'Sale') {
+        db.prepare("DELETE FROM scan_history WHERE product_id = ? AND format != 'Sale'").run(validPid);
+      }
+
+      const id = String(entry.id || makeId('sh'));
+      db.prepare(`
+        INSERT INTO scan_history (id, product_id, name, code, format, price, timestamp, scanned_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          product_id = excluded.product_id,
+          name = excluded.name,
+          code = excluded.code,
+          format = excluded.format,
+          price = excluded.price,
+          timestamp = excluded.timestamp,
+          scanned_at = excluded.scanned_at
+      `).run(
+        id,
+        validPid,
+        String(entry.name || ''),
+        String(entry.code || ''),
+        format,
+        toFiniteNumber(entry.price, 0),
+        String(entry.timestamp || ''),
+        Date.now()
+      );
+
+      db.exec(`
+        DELETE FROM scan_history
+        WHERE format != 'Sale'
+          AND id NOT IN (
+            SELECT id FROM scan_history
+            WHERE format != 'Sale'
+            ORDER BY scanned_at DESC, rowid DESC
+            LIMIT 50
+          )
+      `);
+      markInitialized(db);
+    });
+
+    const scanHistory = listScanHistory();
+    return { ok: true, scanHistory, state: getAllState() };
   }
 
   function saveScanHistory(items) {
@@ -990,59 +1331,77 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
     };
   }
 
-  function createSale(sale, items = []) {
-    if (!sale || typeof sale !== 'object') throw new TypeError('Sale payload must be an object');
-    if (!Array.isArray(items) || items.length === 0) {
-      throw new Error('Sale must include at least one item');
+  function getTodaySalesSummary(localDateStr) {
+    const resolvedDateStr = localDateStr ? String(localDateStr).trim() : formatLocalDate(new Date());
+    const match = resolvedDateStr.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!match) {
+      throw new Error(`Invalid localDateStr (expected YYYY-MM-DD): ${resolvedDateStr}`);
     }
-    const saleId = String(sale.id || makeId('sale'));
-    const createdAt = String(sale.createdAt || new Date().toISOString());
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const startDate = new Date(year, month - 1, day, 0, 0, 0, 0);
+    if (
+      startDate.getFullYear() !== year ||
+      startDate.getMonth() !== month - 1 ||
+      startDate.getDate() !== day
+    ) {
+      throw new Error(`Invalid calendar date: ${resolvedDateStr}`);
+    }
+    const endDate = new Date(year, month - 1, day + 1, 0, 0, 0, 0);
+    const startIso = startDate.toISOString();
+    const endIso = endDate.toISOString();
 
-    withTransaction(getDb(), () => {
-      const normalizedItems = items.map((it) => {
-        const qty = toFiniteNumber(it.qty, 1);
-        const unitPrice = toFiniteNumber(it.unitPrice, 0);
-        return {
-          id: String(it.id || makeId('si')),
-          productId: it.productId ? String(it.productId) : null,
-          batchId: it.batchId ? String(it.batchId) : null,
-          code: String(it.code || ''),
-          name: String(it.name || ''),
-          qty,
-          unitPrice,
-          lineTotal: toFiniteNumber(it.lineTotal, qty * unitPrice),
-        };
-      });
-      const computedTotal = normalizedItems.reduce((sum, it) => sum + it.lineTotal, 0);
-      const total = sale.total !== undefined ? toFiniteNumber(sale.total, computedTotal) : computedTotal;
+    const database = getDb();
+    const salesRows = database
+      .prepare('SELECT * FROM sales WHERE created_at >= ? AND created_at < ? ORDER BY created_at DESC, rowid DESC')
+      .all(startIso, endIso);
+    const itemsStmt = database.prepare('SELECT * FROM sale_items WHERE sale_id = ? ORDER BY rowid ASC');
 
-      db.prepare(`
-        INSERT INTO sales (id, created_at, total, payment_method, note)
-        VALUES (?, ?, ?, ?, ?)
-      `).run(saleId, createdAt, total, String(sale.paymentMethod || 'cash'), String(sale.note || ''));
+    const sales = salesRows.map((s) => ({
+      id: s.id,
+      createdAt: s.created_at,
+      total: Number(s.total || 0),
+      totalAmount: Number(s.total || 0),
+      cashGiven: s.cash_given === null || s.cash_given === undefined ? null : Number(s.cash_given),
+      changeDue: s.change_due === null || s.change_due === undefined ? null : Number(s.change_due),
+      paymentMethod: s.payment_method || 'cash',
+      note: s.note || '',
+      items: itemsStmt.all(s.id).map((it) => ({
+        id: it.id,
+        saleId: it.sale_id,
+        productId: it.product_id,
+        batchId: it.batch_id,
+        code: it.code,
+        name: it.name,
+        qty: Number(it.qty || 0),
+        unitPrice: Number(it.unit_price || 0),
+        lineTotal: Number(it.line_total || 0),
+      })),
+    }));
 
-      const insertItemStmt = db.prepare(`
-        INSERT INTO sale_items (id, sale_id, product_id, batch_id, code, name, qty, unit_price, line_total)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      const decProductStmt = db.prepare(`
-        UPDATE products SET stock = MAX(0, stock - ?), updated_at = ? WHERE id = ?
-      `);
-      const decBatchStmt = db.prepare(`
-        UPDATE batches SET qty = MAX(0, qty - ?) WHERE id = ?
-      `);
+    const saleCount = sales.length;
+    const totalRevenue = roundMoney(sales.reduce((sum, s) => sum + Number(s.total || 0), 0));
+    const totalUnits = sales.reduce(
+      (sum, s) => sum + s.items.reduce((u, it) => u + Number(it.qty || 0), 0),
+      0
+    );
 
-      for (const it of normalizedItems) {
-        insertItemStmt.run(it.id, saleId, it.productId, it.batchId, it.code, it.name, it.qty, it.unitPrice, it.lineTotal);
-        if (sale.deductStock !== false) {
-          if (it.productId) decProductStmt.run(it.qty, createdAt, it.productId);
-          if (it.batchId) decBatchStmt.run(it.qty, it.batchId);
-        }
-      }
-      markInitialized(db);
-    });
+    return {
+      date: resolvedDateStr,
+      saleCount,
+      totalUnits,
+      totalRevenue,
+      sales,
+    };
+  }
 
-    return listSales().find((s) => s.id === saleId) || null;
+  function saveSettingsInternal(settings) {
+    for (const [key, value] of Object.entries(settings)) {
+      if (RESERVED_KEYS.has(key)) continue;
+      setSettingRaw(db, key, value);
+    }
+    markInitialized(db);
   }
 
   function getSettings() {
@@ -1057,14 +1416,61 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
 
   function saveSettings(settings) {
     if (!settings || typeof settings !== 'object') throw new TypeError('Settings must be an object');
+    withTransaction(getDb(), () => saveSettingsInternal(settings));
+    return getSettings();
+  }
+
+  function resetDemoData() {
     withTransaction(getDb(), () => {
-      for (const [key, value] of Object.entries(settings)) {
-        if (RESERVED_KEYS.has(key)) continue;
-        setSettingRaw(db, key, value);
-      }
+      db.exec('DELETE FROM scan_history;');
+      db.exec('DELETE FROM batches;');
+      saveProductsInternal(SEED_PRODUCTS);
+      saveBatchesInternal(SEED_BATCHES);
+      setSettingRaw(db, RESERVED_IS_DEMO, true);
       markInitialized(db);
     });
-    return getSettings();
+    return { ok: true, state: getAllState() };
+  }
+
+  function clearAllData() {
+    withTransaction(getDb(), () => {
+      db.exec('DELETE FROM batches; DELETE FROM products; DELETE FROM scan_history;');
+      setSettingRaw(db, RESERVED_IS_DEMO, false);
+      markInitialized(db);
+    });
+    return { ok: true, state: getAllState() };
+  }
+
+  function restoreJsonState(snapshot) {
+    if (!snapshot || typeof snapshot !== 'object' || !Array.isArray(snapshot.products)) {
+      return {
+        ok: false,
+        errorCode: 'INVALID_BACKUP',
+        message: 'Invalid JSON backup payload',
+      };
+    }
+
+    withTransaction(getDb(), () => {
+      db.exec('DELETE FROM batches;');
+      saveProductsInternal(snapshot.products);
+      const validProductIds = new Set(
+        db.prepare('SELECT id FROM products').all().map((r) => r.id)
+      );
+      const safeBatches = (Array.isArray(snapshot.batches) ? snapshot.batches : []).filter(
+        (b) => b && validProductIds.has(String(b.productId || ''))
+      );
+      saveBatchesInternal(safeBatches);
+      if (Array.isArray(snapshot.providerMappings)) {
+        saveProviderMappingsInternal(snapshot.providerMappings);
+      }
+      if (snapshot.settings && typeof snapshot.settings === 'object') {
+        saveSettingsInternal(snapshot.settings);
+      }
+      setSettingRaw(db, RESERVED_IS_DEMO, false);
+      markInitialized(db);
+    });
+
+    return { ok: true, state: getAllState() };
   }
 
   function getDemoFlag() {
@@ -1087,13 +1493,78 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
     setSettingRaw(getDb(), RESERVED_LAST_AUTO_BACKUP, String(dateStr || ''));
   }
 
+  function buildProductCodeIndex(productList) {
+    const byCode = new Map();
+    const indexProduct = (prod) => {
+      byCode.set(prod.code.toLowerCase(), prod);
+      for (const alt of prod.altCodes || []) {
+        if (alt) byCode.set(String(alt).toLowerCase(), prod);
+      }
+    };
+    productList.forEach(indexProduct);
+    return { byCode, indexProduct };
+  }
+
+  function findMatchedProduct(byCode, parsed) {
+    let targetProduct = byCode.get(parsed.code.toLowerCase());
+    if (!targetProduct) {
+      for (const alt of parsed.altCodes) {
+        targetProduct = byCode.get(alt.toLowerCase());
+        if (targetProduct) break;
+      }
+    }
+    return targetProduct || null;
+  }
+
+  /**
+   * Read-only import preview sharing exact parsing and matching parity with importProductsUpsert.
+   */
+  function previewImportProducts(rows) {
+    if (!Array.isArray(rows)) throw new TypeError('Import rows must be an array');
+    const existingProducts = listProducts();
+    const { byCode, indexProduct } = buildProductCodeIndex(existingProducts);
+
+    let newCount = 0;
+    let updateCount = 0;
+    let customPreserved = 0;
+    let invalidCount = 0;
+
+    for (const raw of rows) {
+      const parsed = parseImportRow(raw);
+      if (!parsed.valid) {
+        invalidCount++;
+        continue;
+      }
+      const existing = findMatchedProduct(byCode, parsed);
+      if (existing) {
+        if (hasCustomOverride(existing)) customPreserved++;
+        else updateCount++;
+        indexProduct({ ...existing, providerPrice: parsed.providerPrice });
+      } else {
+        const simulated = {
+          id: `sim-${newCount}`,
+          code: parsed.code,
+          altCodes: parsed.altCodes,
+          providerPrice: parsed.providerPrice,
+          customPrice: null,
+        };
+        indexProduct(simulated);
+        newCount++;
+      }
+    }
+
+    return { newCount, updateCount, customPreserved, invalidCount };
+  }
+
   /**
    * Atomic CSV/Excel import upsert.
    * Strictly preserves existing custom_price, manual tags, and notes on updates.
+   * Supports options.stockMode: 'keep' (default) | 'add' (restock mode).
    */
   function importProductsUpsert(rows, options = {}) {
     if (!Array.isArray(rows)) throw new TypeError('Import rows must be an array');
     const updateExistingNames = Boolean(options.updateExistingNames);
+    const stockMode = options.stockMode === 'add' ? 'add' : 'keep';
     const nowIso = new Date().toISOString();
 
     let newCount = 0;
@@ -1103,14 +1574,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
 
     withTransaction(getDb(), () => {
       const existingProducts = listProducts();
-      const byCode = new Map();
-      const indexProduct = (prod) => {
-        byCode.set(prod.code.toLowerCase(), prod);
-        for (const alt of prod.altCodes || []) {
-          if (alt) byCode.set(String(alt).toLowerCase(), prod);
-        }
-      };
-      existingProducts.forEach(indexProduct);
+      const { byCode, indexProduct } = buildProductCodeIndex(existingProducts);
 
       const updateExistingStmt = db.prepare(`
         UPDATE products
@@ -1139,52 +1603,45 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
         INSERT INTO batches (id, product_id, lot, expiry_date, serial, qty)
         VALUES (?, ?, ?, ?, ?, ?)
       `);
+      const incBatchQtyStmt = db.prepare(`
+        UPDATE batches SET qty = qty + ? WHERE id = ?
+      `);
+      const countActiveBatchesStmt = db.prepare(`
+        SELECT COUNT(*) AS cnt FROM batches WHERE product_id = ? AND qty > 0
+      `);
 
       for (const raw of rows) {
-        const code = String(raw?.code || '').trim();
-        const name = String(raw?.name || '').trim();
-        const rawPrice = raw?.providerPrice ?? raw?.price;
-        const providerPrice =
-          typeof rawPrice === 'string'
-            ? Number(rawPrice.replace(',', '.').trim())
-            : Number(rawPrice);
-
-        if (!code || !name || !Number.isFinite(providerPrice)) {
+        const parsed = parseImportRow(raw);
+        if (!parsed.valid) {
           invalidCount++;
           continue;
         }
 
-        const rawPurchase = raw?.purchasePrice;
-        const purchasePrice =
-          rawPurchase === null || rawPurchase === undefined || rawPurchase === ''
-            ? null
-            : Number(String(rawPurchase).replace(',', '.').trim());
-        const validPurchasePrice = purchasePrice !== null && Number.isFinite(purchasePrice) ? purchasePrice : null;
+        const {
+          code,
+          name,
+          providerPrice,
+          purchasePrice,
+          dci,
+          brand,
+          tags,
+          lot,
+          expiryDate,
+          serial,
+          stockVal,
+          notes,
+          altCodes,
+          format,
+        } = parsed;
 
-        const dci = String(raw?.dci || '').trim();
-        const brand = String(raw?.brand || '').trim();
-        const tags = normalizeStringArray(raw?.tags);
-        const lot = String(raw?.lot || '').trim();
-        const expiryDate = String(raw?.expiry ?? raw?.expiryDate ?? '').trim();
-        const serial = String(raw?.serial || '').trim();
-        const stockVal = clampStockInt(
-          typeof raw?.stock === 'string' ? raw.stock.replace(',', '.').trim() : raw?.stock
-        );
-        const notes = String(raw?.notes || '').trim();
-
-        const altCodes = deriveAltCodes(code, raw?.altCodes);
-        let targetProduct = byCode.get(code.toLowerCase());
-        if (!targetProduct) {
-          for (const alt of altCodes) {
-            targetProduct = byCode.get(alt.toLowerCase());
-            if (targetProduct) break;
-          }
-        }
+        let targetProduct = findMatchedProduct(byCode, parsed);
+        let isExisting = false;
 
         if (targetProduct) {
+          isExisting = true;
           updateExistingStmt.run(
             providerPrice,
-            validPurchasePrice,
+            purchasePrice,
             dci,
             dci,
             updateExistingNames ? 1 : 0,
@@ -1198,7 +1655,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
           targetProduct = {
             ...targetProduct,
             providerPrice,
-            purchasePrice: validPurchasePrice ?? targetProduct.purchasePrice,
+            purchasePrice: purchasePrice ?? targetProduct.purchasePrice,
             dci: dci || targetProduct.dci,
             name: updateExistingNames ? name : targetProduct.name,
             updatedAt: nowIso,
@@ -1206,7 +1663,6 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
           indexProduct(targetProduct);
         } else {
           const newId = makeId('p-imp');
-          const format = String(raw?.format || inferCodeFormat(code));
           insertNewStmt.run(
             newId,
             code,
@@ -1216,7 +1672,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
             dci,
             brand,
             JSON.stringify(tags),
-            validPurchasePrice,
+            purchasePrice,
             providerPrice,
             stockVal,
             notes,
@@ -1231,7 +1687,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
             dci,
             brand,
             tags,
-            purchasePrice: validPurchasePrice,
+            purchasePrice,
             providerPrice,
             customPrice: null,
             stock: stockVal,
@@ -1249,8 +1705,16 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
             : findBatchEmptyLotStmt.get(targetProduct.id, expiryDate);
           if (!existingBatch) {
             insertBatchStmt.run(makeId('b-imp'), targetProduct.id, lot, expiryDate, serial, stockVal);
+          } else if (isExisting && stockMode === 'add') {
+            incBatchQtyStmt.run(stockVal, existingBatch.id);
+          }
+        } else if (isExisting && stockMode === 'add' && !lot && !expiryDate && stockVal > 0) {
+          const activeCnt = Number(countActiveBatchesStmt.get(targetProduct.id).cnt || 0);
+          if (activeCnt === 0) {
+            targetProduct = { ...targetProduct, stock: clampStockInt(targetProduct.stock) + stockVal };
           }
         }
+
         const syncedStock = syncProductStockInternal(targetProduct.id, targetProduct.stock);
         targetProduct = { ...targetProduct, stock: syncedStock };
         indexProduct(targetProduct);
@@ -1290,22 +1754,32 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
     listProducts,
     saveProducts,
     upsertProduct,
+    saveProductAtomic,
     deleteProduct,
+    deleteProductAtomic,
+    adjustProductStockAtomic,
     listBatches,
     saveBatches,
+    addBatchAtomic,
+    adjustBatchQtyAtomic,
     listProviderMappings,
     saveProviderMappings,
     listScanHistory,
     saveScanHistory,
+    recordScanHistory,
     listSales,
-    createSale,
     completeSale,
+    getTodaySalesSummary,
     getSettings,
     saveSettings,
     getDemoFlag,
     setDemoFlag,
+    resetDemoData,
+    clearAllData,
+    restoreJsonState,
     getLastAutoBackupDate,
     setLastAutoBackupDate,
+    previewImportProducts,
     importProductsUpsert,
   };
 }

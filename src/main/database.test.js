@@ -220,21 +220,31 @@ describe('node:sqlite database controller', () => {
     controller.saveProducts(updated);
     expect(controller.listBatches().filter((b) => b.productId === 'p-1')).toHaveLength(2);
 
-    controller.createSale(
-      { id: 's-1', paymentMethod: 'cash', deductStock: true },
-      [{ productId: 'p-1', batchId: 'b-1', code: '03400930000124', name: 'Augmentin Renamed', qty: 2, unitPrice: 1120 }]
-    );
+    const saleRes = controller.completeSale({
+      items: [{ productId: 'p-1', code: '03400930000124', name: 'Augmentin Renamed', qty: 2, unitPrice: 1120 }],
+    });
+    expect(saleRes.ok).toBe(true);
+    expect(controller.createSale).toBeUndefined();
     expect(controller.listProducts().find((p) => p.id === 'p-1').stock).toBe(26);
     expect(controller.listBatches().find((b) => b.id === 'b-1').qty).toBe(16);
 
-    controller.saveScanHistory([
-      { id: 'sh-1', productId: 'p-1', name: 'Augmentin Renamed', code: '03400930000124', format: 'GS1 DataMatrix', price: 1120, timestamp: '14:00' },
-    ]);
+    controller.recordScanHistory({
+      id: 'sh-1',
+      productId: 'p-1',
+      name: 'Augmentin Renamed',
+      code: '03400930000124',
+      format: 'GS1 DataMatrix',
+      price: 1120,
+      timestamp: '14:00',
+    });
 
-    controller.deleteProduct('p-1');
+    const delRes = controller.deleteProductAtomic('p-1');
+    expect(delRes.ok).toBe(true);
+    expect(delRes.deleted).toBe(true);
     expect(controller.listBatches().filter((b) => b.productId === 'p-1')).toHaveLength(0);
     expect(controller.listSales()[0].items[0].productId).toBeNull();
-    expect(controller.listScanHistory()[0].productId).toBeNull();
+    expect(controller.listScanHistory().filter((h) => h.id === 'sh-1')).toHaveLength(0);
+    expect(controller.listScanHistory().some((h) => h.format === 'Sale')).toBe(true);
   });
 
   it('creates valid backups via sqlite.backup(), keeps latest 30, and restores cleanly', async () => {
@@ -663,5 +673,309 @@ describe('node:sqlite database controller', () => {
     // Historical sale_item is preserved with batch_id === null
     const prevItem = db.prepare('SELECT id, batch_id FROM sale_items WHERE id = ?').get('si-prev');
     expect(prevItem).toEqual({ id: 'si-prev', batch_id: null });
+  });
+
+  it('handles saveProductAtomic last-batch removal, integer batch coercion, and validation', () => {
+    controller = createDatabaseController({ dbPath, isPackaged: true });
+    controller.open();
+    expect(controller.createSale).toBeUndefined();
+
+    // Validation rejects missing code/name
+    const bad = controller.saveProductAtomic({ code: '  ', name: '' });
+    expect(bad.ok).toBe(false);
+    expect(bad.errorCode).toBe('INVALID_PRODUCT');
+
+    // Create with 1 batch of qty 10
+    const created = controller.saveProductAtomic(
+      {
+        id: 'p-last-batch',
+        code: '3400930002001',
+        name: 'Last Batch Drug',
+        providerPrice: 100,
+        stock: 99,
+        batches: [{ id: 'b-only', lot: 'ONLY', expiry: '2027-06-01', qty: 10 }],
+      },
+      { clearDemoFlag: true }
+    );
+    expect(created.ok).toBe(true);
+    expect(created.product.stock).toBe(10);
+    expect(created.state.isDemoData).toBe(false);
+
+    // Removing the last batch with manual stock 5 MUST persist stock === 5 (NOT revert to 10)
+    const cleared = controller.saveProductAtomic({
+      ...created.product,
+      stock: 5,
+      batches: [],
+    });
+    expect(cleared.ok).toBe(true);
+    expect(controller.listBatches().filter((b) => b.productId === 'p-last-batch')).toHaveLength(0);
+    expect(cleared.product.stock).toBe(5);
+
+    // Fractional batch qty is coerced to integer via clampStockInt (4.8 -> 4)
+    const frac = controller.saveProductAtomic({
+      ...cleared.product,
+      batches: [{ id: 'b-frac', lot: 'FRAC', expiry: '2027-08-01', qty: 4.8 }],
+    });
+    expect(frac.ok).toBe(true);
+    expect(controller.listBatches().find((b) => b.id === 'b-frac').qty).toBe(4);
+    expect(frac.product.stock).toBe(4);
+
+    // Fractional qty in addBatchAtomic (3.9 -> 3; 0.7 -> rejected INVALID_QTY)
+    const badAdd = controller.addBatchAtomic('p-last-batch', { lot: 'TINY', expiry: '2027-09-01', qty: 0.7 });
+    expect(badAdd.ok).toBe(false);
+    expect(badAdd.errorCode).toBe('INVALID_QTY');
+
+    const addedFrac = controller.addBatchAtomic('p-last-batch', { lot: 'FRAC2', expiry: '2027-10-01', qty: 3.9 });
+    expect(addedFrac.ok).toBe(true);
+    expect(addedFrac.batch.qty).toBe(3);
+    expect(addedFrac.state.products.find((p) => p.id === 'p-last-batch').stock).toBe(7);
+  });
+
+  it('supports addBatchAtomic, adjustBatchQtyAtomic (deleting at 0 safely), and adjustProductStockAtomic', () => {
+    controller = createDatabaseController({ dbPath, isPackaged: true });
+    controller.open();
+
+    controller.saveProductAtomic({
+      id: 'p-bat',
+      code: '3400930002002',
+      name: 'Batched Product',
+      providerPrice: 120,
+      stock: 0,
+    });
+    controller.saveProductAtomic({
+      id: 'p-unbat',
+      code: '3400930002003',
+      name: 'Unbatched Product',
+      providerPrice: 80,
+      stock: 2,
+    });
+
+    // Adding batch to unbatched product syncs stock
+    const b1 = controller.addBatchAtomic('p-bat', { id: 'b-adj-1', lot: 'L1', expiry: '2027-05-01', qty: 3 });
+    expect(b1.ok).toBe(true);
+    expect(b1.state.products.find((p) => p.id === 'p-bat').stock).toBe(3);
+
+    // Reference batch in a partial sale (3 -> 2)
+    const sale = controller.completeSale({
+      items: [{ productId: 'p-bat', code: '3400930002002', name: 'Batched Product', unitPrice: 120, qty: 1 }],
+    });
+    expect(sale.ok).toBe(true);
+    expect(sale.sale.items[0].batchId).toBe('b-adj-1');
+
+    // Direct stock adjustment blocked when batches exist
+    const blocked = controller.adjustProductStockAtomic('p-bat', 1);
+    expect(blocked.ok).toBe(false);
+    expect(blocked.errorCode).toBe('PRODUCT_HAS_BATCHES');
+
+    // Decrementing batch to 0 deletes it safely without FK errors and syncs stock to 0
+    const depleted = controller.adjustBatchQtyAtomic('b-adj-1', -2);
+    expect(depleted.ok).toBe(true);
+    expect(depleted.deleted).toBe(true);
+    expect(depleted.qty).toBe(0);
+    expect(controller.listBatches().find((b) => b.id === 'b-adj-1')).toBeUndefined();
+    expect(depleted.state.products.find((p) => p.id === 'p-bat').stock).toBe(0);
+    expect(controller.listSales()[0].items[0].batchId).toBeNull();
+
+    // Unbatched adjustment clamps at 0
+    expect(controller.adjustProductStockAtomic('p-unbat', 3).stock).toBe(5);
+    expect(controller.adjustProductStockAtomic('p-unbat', -10).stock).toBe(0);
+  });
+
+  it('preserves Sale rows in recordScanHistory, deduplicates product scans, and prunes beyond 50', () => {
+    controller = createDatabaseController({ dbPath, isPackaged: true });
+    controller.open();
+
+    // Insert 55 distinct products and record a sale first
+    for (let i = 1; i <= 55; i++) {
+      controller.saveProductAtomic({
+        id: `ph-${i}`,
+        code: `6130000000${String(i).padStart(3, '0')}`,
+        name: `Med ${i}`,
+        providerPrice: 100,
+        stock: 5,
+      });
+    }
+    const sale = controller.completeSale({
+      items: [{ productId: 'ph-1', code: '6130000000001', name: 'Med 1', unitPrice: 100, qty: 1 }],
+    });
+    expect(sale.ok).toBe(true);
+
+    // Record repeated scans + 55 distinct product scans (same-ms safe via rowid DESC)
+    controller.recordScanHistory({ productId: 'ph-1', name: 'Med 1', code: '6130000000001', format: 'EAN-13', price: 100, timestamp: '10:00' });
+    for (let i = 1; i <= 55; i++) {
+      controller.recordScanHistory({
+        productId: `ph-${i}`,
+        name: `Med ${i}`,
+        code: `6130000000${String(i).padStart(3, '0')}`,
+        format: 'EAN-13',
+        price: 100,
+        timestamp: '10:01',
+      });
+    }
+
+    const history = controller.listScanHistory();
+    const saleRows = history.filter((h) => h.format === 'Sale');
+    const nonSaleRows = history.filter((h) => h.format !== 'Sale');
+    expect(saleRows).toHaveLength(1);
+    expect(nonSaleRows).toHaveLength(50);
+    // Deduplicated per product and newest-first (ph-55 at top of non-Sale rows)
+    expect(nonSaleRows[0].productId).toBe('ph-55');
+    expect(nonSaleRows.filter((h) => h.productId === 'ph-55')).toHaveLength(1);
+  });
+
+  it('supports resetDemoData, clearAllData, and safe restoreJsonState (including orphan batch filtering)', () => {
+    controller = createDatabaseController({ dbPath, isPackaged: true });
+    controller.open();
+
+    controller.saveSettings({ currency: '€', language: 'fr' });
+    controller.saveProviderMappings([{ id: 'pm-keep', name: 'Alpha', mapping: { code: '0', name: '1', price: '2' } }]);
+
+    // Reset demo loads seed products/batches and sets isDemoData=true
+    const demo = controller.resetDemoData();
+    expect(demo.ok).toBe(true);
+    expect(demo.state.isDemoData).toBe(true);
+    expect(demo.state.products.length).toBeGreaterThan(0);
+
+    // Clear all empties products/batches/history while preserving settings & providerMappings
+    const cleared = controller.clearAllData();
+    expect(cleared.ok).toBe(true);
+    expect(cleared.state.products).toHaveLength(0);
+    expect(cleared.state.batches).toHaveLength(0);
+    expect(cleared.state.scanHistory).toHaveLength(0);
+    expect(cleared.state.settings.currency).toBe('€');
+    expect(cleared.state.settings.language).toBe('fr');
+    expect(cleared.state.providerMappings).toHaveLength(1);
+    expect(cleared.state.isDemoData).toBe(false);
+
+    // Seed an item so we can verify invalid restore does NOT mutate DB
+    controller.saveProductAtomic({ id: 'p-stay', code: '1111111111111', name: 'Stay', providerPrice: 10, stock: 5 });
+    const badRestore = controller.restoreJsonState({ notProducts: [] });
+    expect(badRestore.ok).toBe(false);
+    expect(badRestore.errorCode).toBe('INVALID_BACKUP');
+    expect(controller.listProducts()[0].id).toBe('p-stay');
+
+    // Valid restore deletes old batches BEFORE saving unbatched products and filters orphan batches
+    const restored = controller.restoreJsonState({
+      products: [
+        { id: 'p-rest-unbat', code: '2222222222222', name: 'Unbatched Restored', providerPrice: 50, stock: 9 },
+        { id: 'p-rest-bat', code: '3333333333333', name: 'Batched Restored', providerPrice: 70, stock: 99 },
+      ],
+      batches: [
+        { id: 'b-rest', productId: 'p-rest-bat', lot: 'RB1', expiry: '2028-01-01', qty: 4.9 },
+        { id: 'b-orphan', productId: 'does-not-exist', lot: 'BAD', expiry: '2028-01-01', qty: 5 },
+      ],
+      providerMappings: [{ id: 'pm-rest', name: 'Beta', mapping: { code: '0' } }],
+      settings: { currency: 'DA', language: 'ar' },
+    });
+    expect(restored.ok).toBe(true);
+    expect(restored.state.products.find((p) => p.id === 'p-rest-unbat').stock).toBe(9);
+    expect(restored.state.products.find((p) => p.id === 'p-rest-bat').stock).toBe(4);
+    expect(restored.state.batches).toHaveLength(1);
+    expect(restored.state.batches[0].id).toBe('b-rest');
+    expect(restored.state.providerMappings[0].id).toBe('pm-rest');
+    expect(restored.state.settings.language).toBe('ar');
+    expect(restored.state.isDemoData).toBe(false);
+  });
+
+  it('computes timezone-safe getTodaySalesSummary strictly within local day boundaries', () => {
+    controller = createDatabaseController({ dbPath, isPackaged: true });
+    const db = controller.open();
+
+    const targetDate = '2026-06-15';
+    const insideMorning = new Date(2026, 5, 15, 0, 1, 0, 0).toISOString();
+    const insideNight = new Date(2026, 5, 15, 23, 59, 0, 0).toISOString();
+    const prevDay = new Date(2026, 5, 14, 23, 59, 59, 999).toISOString();
+    const nextDay = new Date(2026, 5, 16, 0, 0, 0, 0).toISOString();
+
+    const insSale = db.prepare(
+      'INSERT INTO sales (id, created_at, total, cash_given, change_due, payment_method, note) VALUES (?, ?, ?, NULL, NULL, ?, ?)'
+    );
+    const insItem = db.prepare(
+      'INSERT INTO sale_items (id, sale_id, product_id, batch_id, code, name, qty, unit_price, line_total) VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?)'
+    );
+
+    insSale.run('s-prev', prevDay, 500, 'cash', '');
+    insItem.run('si-prev-d', 's-prev', '1', 'Prev', 5, 100, 500);
+
+    insSale.run('s-am', insideMorning, 100.1, 'cash', '');
+    insItem.run('si-am', 's-am', '2', 'AM', 1, 100.1, 100.1);
+
+    insSale.run('s-pm', insideNight, 250.2, 'cash', '');
+    insItem.run('si-pm', 's-pm', '3', 'PM', 2, 125.1, 250.2);
+
+    insSale.run('s-next', nextDay, 999, 'cash', '');
+    insItem.run('si-next', 's-next', '4', 'Next', 9, 111, 999);
+
+    const summary = controller.getTodaySalesSummary(targetDate);
+    expect(summary.date).toBe(targetDate);
+    expect(summary.saleCount).toBe(2);
+    expect(summary.totalUnits).toBe(3);
+    expect(summary.totalRevenue).toBe(350.3);
+    expect(summary.sales.map((s) => s.id)).toEqual(['s-pm', 's-am']);
+  });
+
+  it('keeps previewImportProducts read-only parity and supports stockMode add while preserving overrides', () => {
+    controller = createDatabaseController({ dbPath, isPackaged: true });
+    controller.open();
+
+    controller.saveProductAtomic({
+      id: 'p-imp-ex',
+      code: '03400930000230',
+      altCodes: ['3400930000230'],
+      name: 'Doliprane 1000mg',
+      tags: ['Manual Tag'],
+      notes: 'Pharmacist note',
+      providerPrice: 185,
+      customPrice: 230,
+      stock: 10,
+      batches: [{ id: 'b-imp-ex', lot: 'DLP-1', expiry: '2027-05-01', qty: 10 }],
+    });
+    controller.saveProductAtomic({
+      id: 'p-imp-unbat',
+      code: '6130001000999',
+      name: 'Unbatched Para',
+      providerPrice: 400,
+      stock: 5,
+    });
+
+    const rows = [
+      // Matches 14-digit GTIN via 13-digit EAN -> customPreserved, increments lot DLP-1 by 6
+      { code: '3400930000230', name: 'Ignored Rename', providerPrice: '1 195,50', tags: 'Overwrite', lot: 'DLP-1', expiry: '2027-05-01', stock: '6' },
+      // Existing unbatched item with no lot/expiry -> increments stock by 4
+      { code: '6130001000999', name: 'Unbatched Para', providerPrice: '1,420.00', stock: '4' },
+      // New item + duplicate in same file
+      { code: '6130008887776', name: 'New Item', providerPrice: '300', stock: '8' },
+      { code: '6130008887776', name: 'New Item', providerPrice: '310', stock: '2' },
+      // Invalid row
+      { code: '', name: 'Bad', providerPrice: 100 },
+    ];
+
+    const preview = controller.previewImportProducts(rows);
+    expect(preview).toEqual({ newCount: 1, updateCount: 2, customPreserved: 1, invalidCount: 1 });
+    // Read-only: DB untouched
+    expect(controller.listProducts()).toHaveLength(2);
+    expect(controller.listBatches().find((b) => b.id === 'b-imp-ex').qty).toBe(10);
+
+    const applied = controller.importProductsUpsert(rows, { stockMode: 'add' });
+    expect(applied.newCount).toBe(preview.newCount);
+    expect(applied.updateCount).toBe(preview.updateCount);
+    expect(applied.customPreserved).toBe(preview.customPreserved);
+    expect(applied.invalidCount).toBe(preview.invalidCount);
+
+    const ex = applied.state.products.find((p) => p.id === 'p-imp-ex');
+    expect(ex.providerPrice).toBe(1195.5);
+    expect(ex.customPrice).toBe(230);
+    expect(ex.tags).toEqual(['Manual Tag']);
+    expect(ex.notes).toBe('Pharmacist note');
+    expect(ex.stock).toBe(16);
+    expect(controller.listBatches().find((b) => b.id === 'b-imp-ex').qty).toBe(16);
+
+    const unbat = applied.state.products.find((p) => p.id === 'p-imp-unbat');
+    expect(unbat.providerPrice).toBe(1420);
+    expect(unbat.stock).toBe(9);
+
+    const added = applied.state.products.find((p) => p.code === '6130008887776');
+    expect(added.providerPrice).toBe(310);
+    expect(added.stock).toBe(10);
   });
 });

@@ -47,30 +47,51 @@ function registerIpcHandlers() {
   ipcMain.handle('pharma:products:list', () => dbController.listProducts());
   ipcMain.handle('pharma:products:save', (_e, items) => dbController.saveProducts(items));
   ipcMain.handle('pharma:products:upsert', (_e, product) => dbController.upsertProduct(product));
+  ipcMain.handle('pharma:products:saveAtomic', (_e, product, options) =>
+    dbController.saveProductAtomic(product, options || {})
+  );
   ipcMain.handle('pharma:products:delete', (_e, id) => dbController.deleteProduct(id));
+  ipcMain.handle('pharma:products:deleteAtomic', (_e, id) => dbController.deleteProductAtomic(id));
+  ipcMain.handle('pharma:products:adjustStock', (_e, productId, delta) =>
+    dbController.adjustProductStockAtomic(productId, delta)
+  );
+  ipcMain.handle('pharma:products:previewImport', (_e, rows) =>
+    dbController.previewImportProducts(rows)
+  );
   ipcMain.handle('pharma:products:importUpsert', (_e, rows, options) =>
     dbController.importProductsUpsert(rows, options || {})
   );
 
   ipcMain.handle('pharma:batches:list', () => dbController.listBatches());
   ipcMain.handle('pharma:batches:save', (_e, items) => dbController.saveBatches(items));
+  ipcMain.handle('pharma:batches:add', (_e, productId, batchData) =>
+    dbController.addBatchAtomic(productId, batchData)
+  );
+  ipcMain.handle('pharma:batches:adjustQty', (_e, batchId, delta) =>
+    dbController.adjustBatchQtyAtomic(batchId, delta)
+  );
 
   ipcMain.handle('pharma:mappings:list', () => dbController.listProviderMappings());
   ipcMain.handle('pharma:mappings:save', (_e, items) => dbController.saveProviderMappings(items));
 
   ipcMain.handle('pharma:sales:list', () => dbController.listSales());
   ipcMain.handle('pharma:sales:recent', (_e, limit) => dbController.listSales(limit));
-  ipcMain.handle('pharma:sales:create', (_e, sale, items) => dbController.createSale(sale, items));
   ipcMain.handle('pharma:sales:complete', (_e, payload) => dbController.completeSale(payload));
+  ipcMain.handle('pharma:sales:todaySummary', (_e, localDateStr) =>
+    dbController.getTodaySalesSummary(localDateStr)
+  );
 
   ipcMain.handle('pharma:history:list', () => dbController.listScanHistory());
   ipcMain.handle('pharma:history:save', (_e, items) => dbController.saveScanHistory(items));
+  ipcMain.handle('pharma:history:record', (_e, entry) => dbController.recordScanHistory(entry));
 
   ipcMain.handle('pharma:settings:get', () => dbController.getSettings());
   ipcMain.handle('pharma:settings:save', (_e, settings) => dbController.saveSettings(settings));
   ipcMain.handle('pharma:meta:setDemo', (_e, isDemoData) => ({
     isDemoData: dbController.setDemoFlag(isDemoData),
   }));
+  ipcMain.handle('pharma:meta:resetDemo', () => dbController.resetDemoData());
+  ipcMain.handle('pharma:meta:clearAll', () => dbController.clearAllData());
 
   ipcMain.handle('pharma:backup:dir', () => getBackupDir());
   ipcMain.handle('pharma:backup:list', () => listBackups(getBackupDir()));
@@ -86,6 +107,9 @@ function registerIpcHandlers() {
       maxKeep: DEFAULT_MAX_BACKUPS,
     });
   });
+  ipcMain.handle('pharma:backup:restoreJson', (_e, snapshot) =>
+    dbController.restoreJsonState(snapshot)
+  );
   ipcMain.handle('pharma:backup:restore', async (_e, explicitPath) => {
     let sourcePath = typeof explicitPath === 'string' && explicitPath.trim() ? explicitPath.trim() : '';
     if (!sourcePath) {
@@ -128,7 +152,7 @@ function createWindow() {
     minHeight: 680,
     show: false,
     autoHideMenuBar: true,
-    backgroundColor: '#F6F8FA',
+    backgroundColor: '#F8FAFC',
     ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.cjs'),
