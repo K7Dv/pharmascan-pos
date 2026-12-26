@@ -179,6 +179,19 @@ const I18N = {
         expiringSoon: 'Expiring < 90d',
         lowStockKpi: 'Low Stock',
         confirmAction: 'Confirm',
+        outOfStock: 'Out of Stock',
+        outOfStockBadge: 'Out of Stock (0)',
+        outOfStockCannotSell: 'Out of stock — cannot sell',
+        stockLimitReached: 'Stock limit reached: only {count} available',
+        maxAvailable: 'Max: {count}',
+        autoCalcBatches: 'Auto-calculated from batches',
+        pcsUnit: 'pcs',
+        expPrefix: 'Exp',
+        qtyLabel: 'Qty',
+        errInsufficientCash: 'Cash given is less than total',
+        errInvalidQty: 'Invalid quantity or price',
+        errProductNotFound: 'Product not found',
+        errInsufficientStock: 'Insufficient stock: only {count} available',
     },
     fr: {
         appName: 'PharmaScan',
@@ -317,6 +330,19 @@ const I18N = {
         expiringSoon: 'Expire < 90j',
         lowStockKpi: 'Stock Faible',
         confirmAction: 'Confirmer',
+        outOfStock: 'Rupture de stock',
+        outOfStockBadge: 'Rupture (0)',
+        outOfStockCannotSell: 'Rupture de stock — vente impossible',
+        stockLimitReached: 'Stock maximum atteint : {count} disponible(s)',
+        maxAvailable: 'Max : {count}',
+        autoCalcBatches: 'Calculé automatiquement depuis les lots',
+        pcsUnit: 'pcs',
+        expPrefix: 'Exp',
+        qtyLabel: 'Qté',
+        errInsufficientCash: 'Montant reçu inférieur au total',
+        errInvalidQty: 'Quantité ou prix invalide',
+        errProductNotFound: 'Produit introuvable',
+        errInsufficientStock: 'Stock insuffisant : {count} disponible(s)',
     },
     ar: {
         appName: 'فارماسكان',
@@ -455,6 +481,19 @@ const I18N = {
         expiringSoon: 'ينتهي خلال 90 يوم',
         lowStockKpi: 'مخزون منخفض',
         confirmAction: 'تأكيد',
+        outOfStock: 'نفد المخزون',
+        outOfStockBadge: 'نفد المخزون (0)',
+        outOfStockCannotSell: 'نفد المخزون — لا يمكن البيع',
+        stockLimitReached: 'تم بلوغ حد المخزون: المتوفر {count} فقط',
+        maxAvailable: 'الحد: {count}',
+        autoCalcBatches: 'يُحسب تلقائياً من الدفعات',
+        pcsUnit: 'قطعة',
+        expPrefix: 'صلاحية',
+        qtyLabel: 'الكمية',
+        errInsufficientCash: 'المبلغ المدفوع أقل من الإجمالي',
+        errInvalidQty: 'كمية أو سعر غير صالح',
+        errProductNotFound: 'المنتج غير موجود',
+        errInsufficientStock: 'المخزون غير كافٍ: المتوفر {count} فقط',
     },
 };
 
@@ -936,6 +975,29 @@ function getFormatBadgeStyle() {
     return 'bg-[#F1F5F9] text-[#334155] border-[#E2E8F0]';
 }
 
+export function getActiveProductBatches(productId, allBatches) {
+    if (!productId || !Array.isArray(allBatches)) return [];
+    return allBatches
+        .filter((b) => b.productId === productId && Number(b.qty) > 0)
+        .sort((a, b) => {
+            const aExp = String(a.expiry || '').trim();
+            const bExp = String(b.expiry || '').trim();
+            if (!aExp && !bExp) return 0;
+            if (!aExp) return 1;
+            if (!bExp) return -1;
+            return aExp.localeCompare(bExp);
+        });
+}
+
+export function getAvailableStock(product, allBatches) {
+    if (!product) return 0;
+    const active = getActiveProductBatches(product.id, allBatches);
+    if (active.length > 0) {
+        return active.reduce((sum, b) => sum + Number(b.qty || 0), 0);
+    }
+    return Math.max(0, Math.floor(Number(product.stock) || 0));
+}
+
 // ============================================================================
 // 7. MAIN APPLICATION
 // ============================================================================
@@ -1104,34 +1166,71 @@ export default function App() {
         [products]
     );
 
-    const addToBasket = useCallback((product) => {
-        if (!product) return;
-        const unitPrice = getFinalPrice(product);
-        setBasket((prev) => {
-            const idx = prev.findIndex((it) => it.productId === product.id);
-            if (idx >= 0) {
-                return prev.map((it, i) => (i === idx ? { ...it, unitPrice, qty: it.qty + 1 } : it));
+    const addToBasket = useCallback(
+        (product) => {
+            if (!product) return false;
+            const liveProduct = products.find((p) => p.id === product.id) || product;
+            const available = getAvailableStock(liveProduct, batches);
+            if (available <= 0) {
+                playAudioTone('warn', settings.audioEnabled);
+                showToast(t.outOfStockCannotSell, 'error');
+                return false;
             }
-            return [
-                ...prev,
-                {
-                    productId: product.id,
-                    code: product.code,
-                    name: product.name,
-                    unitPrice,
-                    qty: 1,
-                },
-            ];
-        });
-    }, []);
+            const existing = basket.find((it) => it.productId === liveProduct.id);
+            const currentQty = existing ? Number(existing.qty || 0) : 0;
+            if (currentQty >= available) {
+                playAudioTone('warn', settings.audioEnabled);
+                showToast(t.stockLimitReached.replace('{count}', String(available)), 'error');
+                return false;
+            }
+            const unitPrice = getFinalPrice(liveProduct);
+            setBasket((prev) => {
+                const idx = prev.findIndex((it) => it.productId === liveProduct.id);
+                if (idx >= 0) {
+                    return prev.map((it, i) => (i === idx ? { ...it, unitPrice, qty: it.qty + 1 } : it));
+                }
+                return [
+                    ...prev,
+                    {
+                        productId: liveProduct.id,
+                        code: liveProduct.code,
+                        name: liveProduct.name,
+                        unitPrice,
+                        qty: 1,
+                    },
+                ];
+            });
+            return true;
+        },
+        [products, batches, basket, settings.audioEnabled, showToast, t.outOfStockCannotSell, t.stockLimitReached]
+    );
 
-    const updateBasketQty = useCallback((productId, delta) => {
-        setBasket((prev) =>
-            prev
-                .map((it) => (it.productId === productId ? { ...it, qty: it.qty + delta } : it))
-                .filter((it) => it.qty > 0)
-        );
-    }, []);
+    const updateBasketQty = useCallback(
+        (productId, delta) => {
+            if (delta > 0) {
+                const liveProduct = products.find((p) => p.id === productId);
+                const available = getAvailableStock(liveProduct, batches);
+                const current = basket.find((it) => it.productId === productId);
+                const currentQty = current ? Number(current.qty || 0) : 0;
+                if (available <= 0) {
+                    playAudioTone('warn', settings.audioEnabled);
+                    showToast(t.outOfStockCannotSell, 'error');
+                    return;
+                }
+                if (currentQty >= available) {
+                    playAudioTone('warn', settings.audioEnabled);
+                    showToast(t.stockLimitReached.replace('{count}', String(available)), 'error');
+                    return;
+                }
+            }
+            setBasket((prev) =>
+                prev
+                    .map((it) => (it.productId === productId ? { ...it, qty: it.qty + delta } : it))
+                    .filter((it) => it.qty > 0)
+            );
+        },
+        [products, batches, basket, settings.audioEnabled, showToast, t.outOfStockCannotSell, t.stockLimitReached]
+    );
 
     const removeBasketItem = useCallback((productId) => {
         setBasket((prev) => prev.filter((it) => it.productId !== productId));
@@ -1151,12 +1250,13 @@ export default function App() {
         [basket]
     );
     const cashGivenNum = cashGiven === '' ? 0 : Math.max(0, Number(cashGiven) || 0);
+    const cashInsufficient = cashGiven !== '' && (!Number.isFinite(Number(cashGiven)) || Number(cashGiven) < basketTotal);
     const hasCashEntered = cashGiven !== '' && cashGivenNum > 0;
     const changeDue = cashGivenNum >= basketTotal && basketTotal > 0 ? cashGivenNum - basketTotal : 0;
     const remainingDue = hasCashEntered && cashGivenNum < basketTotal ? basketTotal - cashGivenNum : 0;
 
     const handleConfirmSale = async () => {
-        if (basket.length === 0 || saleBusy) return;
+        if (basket.length === 0 || saleBusy || cashInsufficient) return;
         setSaleBusy(true);
         try {
             const payload = {
@@ -1172,11 +1272,25 @@ export default function App() {
                 changeDue: cashGiven === '' ? null : Math.max(0, cashGivenNum - basketTotal),
             };
             const res = await getPharmaApi().completeSale(payload);
-            if (res?.state) applyDatabaseState(res.state);
+            if (!res || !res.ok) {
+                if (res?.state) applyDatabaseState(res.state);
+                const code = res?.errorCode;
+                let msg = res?.message || 'Could not complete sale';
+                if (code === 'OUT_OF_STOCK') msg = t.outOfStockCannotSell;
+                else if (code === 'INSUFFICIENT_STOCK') {
+                    msg = t.errInsufficientStock.replace('{count}', String(res?.details?.available ?? 0));
+                } else if (code === 'INSUFFICIENT_CASH') msg = t.errInsufficientCash;
+                else if (code === 'INVALID_QTY') msg = t.errInvalidQty;
+                else if (code === 'PRODUCT_NOT_FOUND') msg = t.errProductNotFound;
+                playAudioTone('warn', settings.audioEnabled);
+                showToast(msg, 'error');
+                return;
+            }
+            if (res.state) applyDatabaseState(res.state);
             setBasket([]);
             setCashGiven('');
             playAudioTone('ok', settings.audioEnabled);
-            showToast(`${t.saleConfirmed} — ${formatPrice(basketTotal, settings.currency)}`);
+            showToast(`${t.saleConfirmed} — ${formatPrice(res.sale?.total ?? basketTotal, settings.currency)}`);
             document.activeElement?.blur?.();
             setInputFocused(false);
         } catch (err) {
@@ -1199,14 +1313,17 @@ export default function App() {
                 setActiveView('scan');
                 setManualQuery('');
                 setShowDropdown(false);
-                if (autoAddToBasket) {
-                    addToBasket(found);
-                }
-
-                const prodBatches = batches.filter((b) => b.productId === found.id);
+                const prodBatches = getActiveProductBatches(found.id, batches);
                 const expiryToCheck = parsed.expiry || (prodBatches[0] && prodBatches[0].expiry) || '';
                 const expInfo = getExpiryStatus(expiryToCheck, settings.nearExpiryDays);
-                playAudioTone(expInfo.status === 'expired' || expInfo.status === 'near' ? 'warn' : 'ok', settings.audioEnabled);
+                if (autoAddToBasket) {
+                    const added = addToBasket(found);
+                    if (added) {
+                        playAudioTone(expInfo.status === 'expired' || expInfo.status === 'near' ? 'warn' : 'ok', settings.audioEnabled);
+                    }
+                } else {
+                    playAudioTone(expInfo.status === 'expired' || expInfo.status === 'near' ? 'warn' : 'ok', settings.audioEnabled);
+                }
 
                 setScanHistory((prev) => {
                     const entry = {
@@ -1289,12 +1406,14 @@ export default function App() {
     }, [scannerActive, activeView, anyModalOpen, inputFocused, showInlineTag, activeProductId, products, settings.maxDelayMs, settings.azertyFix, handleScan]);
 
     const activeProduct = useMemo(() => products.find((p) => p.id === activeProductId) || null, [products, activeProductId]);
-    const activeBatches = useMemo(() => {
-        if (!activeProduct) return [];
-        return [...batches.filter((b) => b.productId === activeProduct.id)].sort((a, b) =>
-            (a.expiry || '9999-99-99').localeCompare(b.expiry || '9999-99-99')
-        );
-    }, [batches, activeProduct]);
+    const activeBatches = useMemo(
+        () => (activeProduct ? getActiveProductBatches(activeProduct.id, batches) : []),
+        [batches, activeProduct]
+    );
+    const activeAvailableStock = useMemo(
+        () => (activeProduct ? getAvailableStock(activeProduct, batches) : 0),
+        [activeProduct, batches]
+    );
 
     const allTags = useMemo(() => {
         const s = new Set();
@@ -1309,8 +1428,10 @@ export default function App() {
         let lowStock = 0;
         products.forEach((p) => {
             if (hasCustomOverride(p)) customPriced++;
-            if (Number(p.stock || 0) <= 5) lowStock++;
-            const earliest = batches.filter((b) => b.productId === p.id).map((b) => b.expiry).filter(Boolean).sort()[0];
+            const avail = getAvailableStock(p, batches);
+            if (avail <= 5) lowStock++;
+            const activeB = getActiveProductBatches(p.id, batches);
+            const earliest = activeB.map((b) => b.expiry).filter(Boolean)[0];
             if (earliest) {
                 const st = getExpiryStatus(earliest, settings.nearExpiryDays).status;
                 if (st === 'expired') expiredCount++;
@@ -1336,17 +1457,25 @@ export default function App() {
 
     // Stock & Batch helpers
     const adjustBatchQty = (batchId, productId, delta) => {
-        setBatches((prev) =>
-            prev.map((b) => (b.id === batchId ? { ...b, qty: Math.max(0, Number(b.qty || 0) + delta) } : b))
-        );
+        const nextBatches = batches
+            .map((b) => (b.id === batchId ? { ...b, qty: Math.max(0, Math.floor(Number(b.qty || 0)) + delta) } : b))
+            .filter((b) => Number(b.qty) > 0);
+        const productActive = getActiveProductBatches(productId, nextBatches);
+        const nextStock = productActive.reduce((sum, b) => sum + Number(b.qty || 0), 0);
         setProducts((prev) =>
-            prev.map((p) => (p.id === productId ? { ...p, stock: Math.max(0, Number(p.stock || 0) + delta) } : p))
+            prev.map((p) => (p.id === productId ? { ...p, stock: nextStock } : p))
         );
+        setBatches(nextBatches);
     };
 
     const adjustProductStock = (productId, delta) => {
         setProducts((prev) =>
-            prev.map((p) => (p.id === productId ? { ...p, stock: Math.max(0, Number(p.stock || 0) + delta) } : p))
+            prev.map((p) => {
+                if (p.id !== productId) return p;
+                const active = getActiveProductBatches(productId, batches);
+                if (active.length > 0) return p;
+                return { ...p, stock: Math.max(0, Math.floor(Number(p.stock || 0)) + delta) };
+            })
         );
     };
 
@@ -1370,9 +1499,23 @@ export default function App() {
         );
     };
 
-    const saveQuickAdd = (formData) => {
+    const saveQuickAdd = (formData, modalBatches = []) => {
         const newId = `p-${Date.now()}`;
         const parsed = quickAddModal?.parsed || { format: 'Manual', altCodes: [], serial: '' };
+        const validBatches = (Array.isArray(modalBatches) ? modalBatches : [])
+            .map((b) => ({
+                id: b.id || `b-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                productId: newId,
+                lot: String(b.lot || '').trim(),
+                expiry: String(b.expiry || '').trim(),
+                serial: String(b.serial || parsed.serial || '').trim(),
+                qty: Math.floor(Number(b.qty) || 0),
+            }))
+            .filter((b) => b.qty > 0);
+        const computedStock =
+            validBatches.length > 0
+                ? validBatches.reduce((sum, b) => sum + b.qty, 0)
+                : Math.max(0, Math.floor(Number(formData.stock) || 0));
         const newProduct = {
             id: newId,
             code: formData.code.trim(),
@@ -1386,24 +1529,14 @@ export default function App() {
             tags: formData.tags.split(',').map((s) => s.trim()).filter(Boolean),
             providerPrice: Number(formData.price) || 0,
             customPrice: null,
-            stock: Number(formData.stock) || 0,
+            stock: computedStock,
             source: 'manual',
             notes: formData.notes.trim(),
             updatedAt: new Date().toISOString(),
         };
         setProducts((prev) => [newProduct, ...prev]);
-        if (formData.lot || formData.expiry) {
-            setBatches((prev) => [
-                {
-                    id: `b-${Date.now()}`,
-                    productId: newId,
-                    lot: formData.lot.trim(),
-                    expiry: formData.expiry,
-                    serial: parsed.serial || '',
-                    qty: Number(formData.stock) || 0,
-                },
-                ...prev,
-            ]);
+        if (validBatches.length > 0) {
+            setBatches((prev) => [...validBatches, ...prev]);
         }
         setQuickAddModal(null);
         setActiveProductId(newId);
@@ -1414,21 +1547,45 @@ export default function App() {
     };
 
     const saveEditedProduct = (updated, updatedBatches) => {
-        setProducts((prev) => prev.map((p) => (p.id === updated.id ? { ...updated, updatedAt: new Date().toISOString() } : p)));
-        setBatches((prev) => [...prev.filter((b) => b.productId !== updated.id), ...updatedBatches]);
+        const validBatches = (Array.isArray(updatedBatches) ? updatedBatches : [])
+            .map((b) => ({
+                ...b,
+                productId: updated.id,
+                lot: String(b.lot || '').trim(),
+                expiry: String(b.expiry || '').trim(),
+                serial: String(b.serial || '').trim(),
+                qty: Math.floor(Number(b.qty) || 0),
+            }))
+            .filter((b) => b.qty > 0);
+        const computedStock =
+            validBatches.length > 0
+                ? validBatches.reduce((sum, b) => sum + b.qty, 0)
+                : Math.max(0, Math.floor(Number(updated.stock) || 0));
+        setProducts((prev) =>
+            prev.map((p) =>
+                p.id === updated.id ? { ...updated, stock: computedStock, updatedAt: new Date().toISOString() } : p
+            )
+        );
+        setBatches((prev) => [...prev.filter((b) => b.productId !== updated.id), ...validBatches]);
         setEditModalProduct(null);
         showToast(`Updated "${updated.name}"`);
     };
 
     const saveSingleBatch = (product, batchData) => {
-        const qty = Number(batchData.qty) || 0;
-        setBatches((prev) => [
-            { id: `b-${Date.now()}`, productId: product.id, lot: batchData.lot.trim(), expiry: batchData.expiry, serial: batchData.serial.trim(), qty },
-            ...prev,
-        ]);
-        if (qty > 0) {
-            setProducts((prev) => prev.map((p) => (p.id === product.id ? { ...p, stock: Number(p.stock || 0) + qty } : p)));
-        }
+        const qty = Math.floor(Number(batchData.qty) || 0);
+        if (qty <= 0) return;
+        const newBatch = {
+            id: `b-${Date.now()}`,
+            productId: product.id,
+            lot: batchData.lot.trim(),
+            expiry: batchData.expiry,
+            serial: batchData.serial.trim(),
+            qty,
+        };
+        const nextBatches = [newBatch, ...batches];
+        const nextStock = getActiveProductBatches(product.id, nextBatches).reduce((sum, b) => sum + Number(b.qty || 0), 0);
+        setProducts((prev) => prev.map((p) => (p.id === product.id ? { ...p, stock: nextStock } : p)));
+        setBatches(nextBatches);
         setAddBatchProduct(null);
         showToast(`Batch added to "${product.name}"`);
     };
@@ -1462,12 +1619,14 @@ export default function App() {
                 if (!hit) return false;
             }
             if (invTagFilter && !(p.tags || []).includes(invTagFilter)) return false;
-            const earliest = batches.filter((b) => b.productId === p.id).map((b) => b.expiry).filter(Boolean).sort()[0];
+            const activeB = getActiveProductBatches(p.id, batches);
+            const avail = getAvailableStock(p, batches);
+            const earliest = activeB.map((b) => b.expiry).filter(Boolean)[0];
             const expStatus = getExpiryStatus(earliest, settings.nearExpiryDays).status;
             if (invStatusFilter === 'custom' && !hasCustomOverride(p)) return false;
             if (invStatusFilter === 'near' && expStatus !== 'near') return false;
             if (invStatusFilter === 'expired' && expStatus !== 'expired') return false;
-            if (invStatusFilter === 'low' && Number(p.stock || 0) > 5) return false;
+            if (invStatusFilter === 'low' && avail > 5) return false;
             return true;
         });
     }, [products, batches, invSearch, invTagFilter, invStatusFilter, settings.nearExpiryDays]);
@@ -2004,11 +2163,15 @@ export default function App() {
                                                     <span className="px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-slate-100 text-slate-600 border border-slate-200">
                                                         {activeProduct.code}
                                                     </span>
-                                                    {Number(activeProduct.stock) <= 5 && (
+                                                    {activeAvailableStock === 0 ? (
+                                                        <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA]">
+                                                            {t.outOfStockBadge}
+                                                        </span>
+                                                    ) : activeAvailableStock <= 5 ? (
                                                         <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-white text-[#DC2626] border border-[#DC2626]">
                                                             {t.lowStock}
                                                         </span>
-                                                    )}
+                                                    ) : null}
                                                 </div>
 
                                                 <div>
@@ -2102,15 +2265,25 @@ export default function App() {
                                                     <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">{t.batchesFefo}</h3>
                                                     <div className="flex items-center gap-2 text-xs">
                                                         <span className="text-slate-500">{t.stock}:</span>
-                                                        <div className="inline-flex items-center border border-[#E2E8F0] rounded-lg bg-slate-50">
-                                                            <button onClick={() => adjustProductStock(activeProduct.id, -1)} className="px-2 py-0.5 font-bold text-slate-600 hover:bg-slate-200/70 rounded-l-lg">−</button>
-                                                            <span className="px-2.5 py-0.5 font-bold tabular-nums bg-white border-x border-[#E2E8F0]">{activeProduct.stock}</span>
-                                                            <button onClick={() => adjustProductStock(activeProduct.id, 1)} className="px-2 py-0.5 font-bold text-slate-600 hover:bg-slate-200/70 rounded-r-lg">+</button>
-                                                        </div>
+                                                        {activeBatches.length > 0 ? (
+                                                            <span className="px-2.5 py-0.5 font-bold tabular-nums rounded-lg bg-[#F1F5F9] border border-[#E2E8F0] text-[#0F172A]">
+                                                                {activeAvailableStock}
+                                                            </span>
+                                                        ) : (
+                                                            <div className="inline-flex items-center border border-[#E2E8F0] rounded-lg bg-slate-50">
+                                                                <button onClick={() => adjustProductStock(activeProduct.id, -1)} className="px-2 py-0.5 font-bold text-slate-600 hover:bg-slate-200/70 rounded-l-lg">−</button>
+                                                                <span className={`px-2.5 py-0.5 font-bold tabular-nums border-x border-[#E2E8F0] ${activeAvailableStock === 0 ? 'bg-[#FEF2F2] text-[#DC2626]' : 'bg-white text-[#0F172A]'}`}>{activeAvailableStock}</span>
+                                                                <button onClick={() => adjustProductStock(activeProduct.id, 1)} className="px-2 py-0.5 font-bold text-slate-600 hover:bg-slate-200/70 rounded-r-lg">+</button>
+                                                            </div>
+                                                        )}
                                                     </div>
                                                 </div>
 
-                                                {activeBatches.length > 0 ? (
+                                                {activeAvailableStock === 0 ? (
+                                                    <div className="px-3.5 py-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs font-bold text-[#DC2626]">
+                                                        {t.outOfStockBadge}
+                                                    </div>
+                                                ) : activeBatches.length > 0 ? (
                                                     <div className="space-y-2">
                                                         {activeBatches.map((b) => {
                                                             const exp = getExpiryStatus(b.expiry, settings.nearExpiryDays);
@@ -2198,14 +2371,25 @@ export default function App() {
                                             {/* Quick Action Stack */}
                                             <div className="space-y-2.5">
                                                 <button
+                                                    disabled={activeAvailableStock <= 0}
                                                     onClick={() => addToBasket(activeProduct)}
                                                     className={`w-full py-2.5 px-4 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors ${
-                                                        autoAddToBasket
-                                                            ? 'bg-white hover:bg-[#F1F5F9] border border-[#E2E8F0] text-[#0F172A]'
-                                                            : 'bg-[#059669] hover:bg-[#047857] text-white shadow-xs'
+                                                        activeAvailableStock <= 0
+                                                            ? 'bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] cursor-not-allowed'
+                                                            : autoAddToBasket
+                                                                ? 'bg-white hover:bg-[#F1F5F9] border border-[#E2E8F0] text-[#0F172A]'
+                                                                : 'bg-[#059669] hover:bg-[#047857] text-white shadow-xs'
                                                     }`}
                                                 >
-                                                    <ShoppingBag className={`w-4 h-4 ${autoAddToBasket ? 'text-[#059669]' : 'text-white'}`} /> {t.addToBasket}
+                                                    {activeAvailableStock <= 0 ? (
+                                                        <>
+                                                            <AlertTriangle className="w-4 h-4 text-[#DC2626]" /> {t.outOfStock}
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            <ShoppingBag className={`w-4 h-4 ${autoAddToBasket ? 'text-[#059669]' : 'text-white'}`} /> {t.addToBasket}
+                                                        </>
+                                                    )}
                                                 </button>
                                                 <button
                                                     onClick={() => setEditModalProduct(activeProduct)}
@@ -2375,13 +2559,22 @@ export default function App() {
                                         {/* Line Items */}
                                         {basket.length > 0 ? (
                                             <div className="space-y-2 max-h-64 overflow-y-auto pe-0.5">
-                                                {basket.map((item) => (
+                                                {basket.map((item) => {
+                                                    const liveProd = products.find((p) => p.id === item.productId);
+                                                    const available = getAvailableStock(liveProd, batches);
+                                                    const atMax = item.qty >= available;
+                                                    return (
                                                     <div key={item.productId} className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-2">
                                                         <div className="flex items-start justify-between gap-2">
                                                             <div className="min-w-0">
                                                                 <div className="text-xs font-bold text-[#0F172A] truncate">{item.name}</div>
-                                                                <div className="text-[11px] text-[#475569] tabular-nums">
-                                                                    {formatPrice(item.unitPrice, settings.currency)}
+                                                                <div className="flex items-center gap-2 text-[11px] text-[#475569] tabular-nums">
+                                                                    <span>{formatPrice(item.unitPrice, settings.currency)}</span>
+                                                                    {atMax && (
+                                                                        <span className="px-1.5 py-0.2 rounded bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] font-bold text-[10px]">
+                                                                            {t.maxAvailable.replace('{count}', String(available))}
+                                                                        </span>
+                                                                    )}
                                                                 </div>
                                                             </div>
                                                             <button
@@ -2404,8 +2597,13 @@ export default function App() {
                                                                     {item.qty}
                                                                 </span>
                                                                 <button
+                                                                    disabled={atMax}
                                                                     onClick={() => updateBasketQty(item.productId, 1)}
-                                                                    className="px-2 py-0.5 text-xs font-bold text-[#475569] hover:bg-[#F1F5F9] rounded-e-lg"
+                                                                    className={`px-2 py-0.5 text-xs font-bold rounded-e-lg transition-colors ${
+                                                                        atMax
+                                                                            ? 'text-[#94A3B8] cursor-not-allowed bg-[#F1F5F9]'
+                                                                            : 'text-[#475569] hover:bg-[#F1F5F9]'
+                                                                    }`}
                                                                 >
                                                                     +
                                                                 </button>
@@ -2415,7 +2613,8 @@ export default function App() {
                                                             </div>
                                                         </div>
                                                     </div>
-                                                ))}
+                                                    );
+                                                })}
                                             </div>
                                         ) : (
                                             <div className="py-7 px-3 text-center rounded-xl border border-dashed border-[#E2E8F0] bg-[#F8FAFC]">
@@ -2488,7 +2687,7 @@ export default function App() {
                                         <div className="space-y-2 pt-1">
                                             <button
                                                 type="button"
-                                                disabled={basket.length === 0 || saleBusy}
+                                                disabled={basket.length === 0 || saleBusy || cashInsufficient}
                                                 onClick={handleConfirmSale}
                                                 className="w-full py-2.5 px-4 rounded-xl bg-[#059669] hover:bg-[#047857] disabled:opacity-40 text-white text-sm font-bold shadow-xs inline-flex items-center justify-center gap-2 transition-colors"
                                             >
@@ -2609,13 +2808,40 @@ export default function App() {
                                         </thead>
                                         <tbody className="divide-y divide-slate-100">
                                             {filteredInventory.map((p) => {
-                                                const earliest = batches.filter((b) => b.productId === p.id).map((b) => b.expiry).filter(Boolean).sort()[0];
+                                                const activeB = getActiveProductBatches(p.id, batches);
+                                                const avail = getAvailableStock(p, batches);
+                                                const earliest = avail > 0 ? activeB.map((b) => b.expiry).filter(Boolean)[0] : '';
                                                 const exp = getExpiryStatus(earliest, settings.nearExpiryDays);
                                                 return (
                                                     <tr key={p.id} className="hover:bg-slate-50/70 transition-colors">
                                                         <td className="px-5 py-3.5">
                                                             <div className="font-semibold text-[#0F172A]">{p.name}</div>
-                                                            <div className="text-xs text-slate-500 truncate max-w-[220px]">{p.brand}</div>
+                                                            <div className="text-xs text-slate-500 truncate max-w-[260px]">{p.brand}</div>
+                                                            {avail > 0 && activeB.length > 0 && (
+                                                                <div className="flex flex-wrap gap-1.5 mt-2">
+                                                                    {activeB.map((b) => {
+                                                                        const bExp = getExpiryStatus(b.expiry, settings.nearExpiryDays);
+                                                                        const pillStyle =
+                                                                            bExp.status === 'expired'
+                                                                                ? 'bg-[#FEF2F2] text-[#DC2626] border-[#FECACA]'
+                                                                                : bExp.status === 'near'
+                                                                                    ? 'bg-white text-[#DC2626] border-[#DC2626]'
+                                                                                    : 'bg-[#F1F5F9] text-[#475569] border-[#E2E8F0]';
+                                                                        return (
+                                                                            <span
+                                                                                key={b.id}
+                                                                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-mono border ${pillStyle}`}
+                                                                            >
+                                                                                {b.lot && <span className="font-bold">{b.lot}</span>}
+                                                                                {b.lot && b.expiry && <span>·</span>}
+                                                                                {b.expiry && <span>{t.expPrefix} {b.expiry}</span>}
+                                                                                {(b.lot || b.expiry) && <span>·</span>}
+                                                                                <span className="font-bold tabular-nums">{b.qty} {t.pcsUnit}</span>
+                                                                            </span>
+                                                                        );
+                                                                    })}
+                                                                </div>
+                                                            )}
                                                         </td>
                                                         <td className="px-4 py-3.5">
                                                             <div className="font-mono text-xs text-slate-700">{p.code}</div>
@@ -2644,9 +2870,15 @@ export default function App() {
                                                             )}
                                                         </td>
                                                         <td className="px-4 py-3.5 text-center">
-                                                            <span className={`inline-block px-2 py-0.5 rounded-md text-xs font-bold tabular-nums ${Number(p.stock) <= 5 ? 'bg-white text-[#DC2626] border border-[#DC2626]' : 'bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0]'}`}>
-                                                                {p.stock}
-                                                            </span>
+                                                            {avail === 0 ? (
+                                                                <span className="inline-block px-2 py-0.5 rounded-md text-[11px] font-bold whitespace-nowrap bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA]">
+                                                                    {t.outOfStockBadge}
+                                                                </span>
+                                                            ) : (
+                                                                <span className="inline-block px-2 py-0.5 rounded-md text-xs font-bold tabular-nums bg-[#F1F5F9] text-[#0F172A] border border-[#E2E8F0]">
+                                                                    {avail}
+                                                                </span>
+                                                            )}
                                                         </td>
                                                         <td className="px-4 py-3.5 text-xs font-mono">
                                                             {earliest ? (
@@ -3163,9 +3395,13 @@ export default function App() {
 
             {/* Toast */}
             {toast && (
-                <div className="fixed bottom-5 right-5 z-50 bg-[#0F172A] text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-lg flex items-center gap-2">
+                <div className={`fixed bottom-5 right-5 z-50 text-xs font-semibold px-4 py-2.5 rounded-xl shadow-lg flex items-center gap-2 ${
+                    toast.type === 'error'
+                        ? 'bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA]'
+                        : 'bg-[#0F172A] text-white'
+                }`}>
                     {toast.type === 'error' ? (
-                        <AlertTriangle className="w-4 h-4 text-[#FECACA]" />
+                        <AlertTriangle className="w-4 h-4 text-[#DC2626]" />
                     ) : (
                         <CheckCircle2 className="w-4 h-4 text-[#A7F3D0]" />
                     )}
@@ -3181,17 +3417,25 @@ export default function App() {
 // ============================================================================
 function QuickAddModal({ parsed, currency, t, onClose, onSave }) {
     const pre = parsed?.prefill || {};
+    const initialStock = Math.max(0, Math.floor(Number(pre.stock ?? 1) || 0));
     const [form, setForm] = useState({
         code: parsed?.lookupCode || '',
         name: pre.name || '',
         price: pre.price || '',
         brand: pre.brand || '',
         tags: pre.tags || '',
-        stock: pre.stock || '1',
-        lot: parsed?.lot || '',
-        expiry: parsed?.expiry || '',
+        stock: String(initialStock),
         notes: pre.notes || '',
     });
+    const [localBatches, setLocalBatches] = useState(() =>
+        parsed?.lot || parsed?.expiry
+            ? [{ id: `b-${Date.now()}`, lot: parsed?.lot || '', expiry: parsed?.expiry || '', serial: parsed?.serial || '', qty: Math.max(1, initialStock) }]
+            : []
+    );
+    const hasBatches = localBatches.length > 0;
+    const computedTotalStock = hasBatches
+        ? localBatches.reduce((sum, b) => sum + Math.max(0, Math.floor(Number(b.qty) || 0)), 0)
+        : Math.max(0, Math.floor(Number(form.stock) || 0));
     const nameRef = useRef(null);
     useEffect(() => { setTimeout(() => nameRef.current?.focus(), 60); }, []);
 
@@ -3201,9 +3445,9 @@ function QuickAddModal({ parsed, currency, t, onClose, onSave }) {
                 onSubmit={(e) => {
                     e.preventDefault();
                     if (!form.code.trim() || !form.name.trim() || form.price === '') return;
-                    onSave(form);
+                    onSave({ ...form, stock: String(computedTotalStock) }, localBatches);
                 }}
-                className="bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl max-w-lg w-full overflow-hidden"
+                className="bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl max-w-xl w-full max-h-[90vh] flex flex-col overflow-hidden"
             >
                 <div className="px-6 py-4 bg-slate-50 border-b border-[#E2E8F0] flex items-center justify-between">
                     <div>
@@ -3218,38 +3462,64 @@ function QuickAddModal({ parsed, currency, t, onClose, onSave }) {
                     <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-700"><X className="w-5 h-5" /></button>
                 </div>
 
-                <div className="p-6 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                    <div className="sm:col-span-2">
-                        <label className="block text-xs font-semibold text-slate-600 mb-1">{t.codeGtin} *</label>
-                        <input type="text" required value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] font-mono text-sm bg-slate-50" />
+                <div className="p-6 overflow-y-auto space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                        <div className="sm:col-span-2">
+                            <label className="block text-xs font-semibold text-slate-600 mb-1">{t.codeGtin} *</label>
+                            <input type="text" required value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] font-mono text-sm bg-slate-50" />
+                        </div>
+                        <div className="sm:col-span-2">
+                            <label className="block text-xs font-semibold text-slate-600 mb-1">{t.productName} *</label>
+                            <input ref={nameRef} type="text" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Ibuprofen 400mg Tabs" className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm focus:outline-none focus:ring-2 focus:ring-[#059669]/25 focus:border-[#059669]" />
+                        </div>
+                        <div>
+                            <label className="block text-xs font-semibold text-slate-600 mb-1">{t.sellingPrice} ({currency}) *</label>
+                            <input type="number" step="0.01" min="0" required value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-[#059669]/25 focus:border-[#059669]" />
+                        </div>
+                        <div>
+                            <label className="block text-xs font-semibold text-slate-600 mb-1">{t.stock}</label>
+                            <input
+                                type="number"
+                                min={0}
+                                step={1}
+                                readOnly={hasBatches}
+                                value={hasBatches ? String(computedTotalStock) : form.stock}
+                                onChange={(e) => setForm({ ...form, stock: e.target.value })}
+                                className={`w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm tabular-nums ${hasBatches ? 'bg-[#F1F5F9] text-[#475569] font-bold cursor-not-allowed' : 'bg-white'}`}
+                            />
+                            {hasBatches && <p className="text-[11px] text-[#475569] mt-1">{t.autoCalcBatches}</p>}
+                        </div>
+                        <div>
+                            <label className="block text-xs font-semibold text-slate-600 mb-1">{t.tagsComma}</label>
+                            <input type="text" value={form.tags} onChange={(e) => setForm({ ...form, tags: e.target.value })} placeholder="OTC, Pain Relief" className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm" />
+                        </div>
+                        <div>
+                            <label className="block text-xs font-semibold text-slate-600 mb-1">{t.brandForm}</label>
+                            <input type="text" value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} placeholder="Lab · 20 Tabs" className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm" />
+                        </div>
                     </div>
-                    <div className="sm:col-span-2">
-                        <label className="block text-xs font-semibold text-slate-600 mb-1">{t.productName} *</label>
-                        <input ref={nameRef} type="text" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Ibuprofen 400mg Tabs" className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm focus:outline-none focus:ring-2 focus:ring-[#059669]/25 focus:border-[#059669]" />
-                    </div>
-                    <div>
-                        <label className="block text-xs font-semibold text-slate-600 mb-1">{t.sellingPrice} ({currency}) *</label>
-                        <input type="number" step="0.01" required value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-[#059669]/25 focus:border-[#059669]" />
-                    </div>
-                    <div>
-                        <label className="block text-xs font-semibold text-slate-600 mb-1">{t.initialStock}</label>
-                        <input type="number" value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm tabular-nums" />
-                    </div>
-                    <div>
-                        <label className="block text-xs font-semibold text-slate-600 mb-1">{t.tagsComma}</label>
-                        <input type="text" value={form.tags} onChange={(e) => setForm({ ...form, tags: e.target.value })} placeholder="OTC, Pain Relief" className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm" />
-                    </div>
-                    <div>
-                        <label className="block text-xs font-semibold text-slate-600 mb-1">{t.brandForm}</label>
-                        <input type="text" value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} placeholder="Lab · 20 Tabs" className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm" />
-                    </div>
-                    <div>
-                        <label className="block text-xs font-semibold text-slate-600 mb-1">{t.lot}</label>
-                        <input type="text" value={form.lot} onChange={(e) => setForm({ ...form, lot: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm font-mono" />
-                    </div>
-                    <div>
-                        <label className="block text-xs font-semibold text-slate-600 mb-1">{t.expiry}</label>
-                        <input type="date" value={form.expiry} onChange={(e) => setForm({ ...form, expiry: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm font-mono" />
+
+                    <div className="border-t border-[#E2E8F0] pt-4 space-y-2">
+                        <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold uppercase tracking-wider text-slate-400">{t.batchesFefo}</span>
+                            <button
+                                type="button"
+                                onClick={() => setLocalBatches((prev) => [...prev, { id: `b-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, lot: '', expiry: '', serial: '', qty: 1 }])}
+                                className="text-xs font-bold text-[#059669] hover:underline"
+                            >
+                                + {t.addBatchBtn}
+                            </button>
+                        </div>
+                        {localBatches.map((b, i) => (
+                            <div key={b.id} className="grid grid-cols-12 gap-2 items-center">
+                                <input type="text" placeholder={t.lot} value={b.lot} onChange={(e) => setLocalBatches((prev) => prev.map((x, idx) => (idx === i ? { ...x, lot: e.target.value } : x)))} className="col-span-4 h-9 px-2.5 rounded-lg border border-[#E2E8F0] text-xs font-mono" />
+                                <input type="date" value={b.expiry} onChange={(e) => setLocalBatches((prev) => prev.map((x, idx) => (idx === i ? { ...x, expiry: e.target.value } : x)))} className="col-span-4 h-9 px-2 rounded-lg border border-[#E2E8F0] text-xs font-mono" />
+                                <input type="number" min={1} step={1} required placeholder={t.qtyLabel} value={b.qty} onChange={(e) => setLocalBatches((prev) => prev.map((x, idx) => (idx === i ? { ...x, qty: e.target.value } : x)))} className="col-span-3 h-9 px-2 rounded-lg border border-[#E2E8F0] text-xs font-bold tabular-nums" />
+                                <button type="button" onClick={() => setLocalBatches((prev) => prev.filter((_, idx) => idx !== i))} className="col-span-1 text-[#94A3B8] hover:text-[#DC2626] flex justify-center">
+                                    <Trash2 className="w-4 h-4" />
+                                </button>
+                            </div>
+                        ))}
                     </div>
                 </div>
 
@@ -3311,6 +3581,10 @@ function EditProductModal({ product, batches, currency, t, onClose, onSave }) {
         customPriceInput: product.customPrice !== null && product.customPrice !== undefined ? String(product.customPrice) : '',
     });
     const [localBatches, setLocalBatches] = useState(batches);
+    const hasBatches = localBatches.length > 0;
+    const computedTotalStock = hasBatches
+        ? localBatches.reduce((sum, b) => sum + Math.max(0, Math.floor(Number(b.qty) || 0)), 0)
+        : Math.max(0, Math.floor(Number(form.stock) || 0));
 
     return (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-[2px] z-50 flex items-center justify-center p-4">
@@ -3324,7 +3598,7 @@ function EditProductModal({ product, batches, currency, t, onClose, onSave }) {
                             brand: form.brand.trim(),
                             providerPrice: Number(form.providerPrice) || 0,
                             customPrice: form.customPriceInput.trim() === '' ? null : Number(form.customPriceInput),
-                            stock: Number(form.stock) || 0,
+                            stock: computedTotalStock,
                             tags: form.tagsText.split(',').map((s) => s.trim()).filter(Boolean),
                             notes: form.notes.trim(),
                         },
@@ -3350,7 +3624,16 @@ function EditProductModal({ product, batches, currency, t, onClose, onSave }) {
                         </div>
                         <div>
                             <label className="block text-xs font-semibold text-slate-600 mb-1">{t.stock}</label>
-                            <input type="number" value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm tabular-nums" />
+                            <input
+                                type="number"
+                                min={0}
+                                step={1}
+                                readOnly={hasBatches}
+                                value={hasBatches ? String(computedTotalStock) : form.stock}
+                                onChange={(e) => setForm({ ...form, stock: e.target.value })}
+                                className={`w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm tabular-nums ${hasBatches ? 'bg-[#F1F5F9] text-[#475569] font-bold cursor-not-allowed' : 'bg-white'}`}
+                            />
+                            {hasBatches && <p className="text-[11px] text-[#475569] mt-1">{t.autoCalcBatches}</p>}
                         </div>
                         <div>
                             <label className="block text-xs font-semibold text-slate-600 mb-1">{t.providerBase} ({currency})</label>
@@ -3382,7 +3665,7 @@ function EditProductModal({ product, batches, currency, t, onClose, onSave }) {
                             <span className="text-xs font-bold uppercase tracking-wider text-slate-400">{t.batchesFefo}</span>
                             <button
                                 type="button"
-                                onClick={() => setLocalBatches((prev) => [...prev, { id: `b-${Date.now()}`, productId: product.id, lot: '', expiry: '', serial: '', qty: 0 }])}
+                                onClick={() => setLocalBatches((prev) => [...prev, { id: `b-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, productId: product.id, lot: '', expiry: '', serial: '', qty: 1 }])}
                                 className="text-xs font-bold text-[#059669] hover:underline"
                             >
                                 + {t.addBatchBtn}
@@ -3390,9 +3673,10 @@ function EditProductModal({ product, batches, currency, t, onClose, onSave }) {
                         </div>
                         {localBatches.map((b, i) => (
                             <div key={b.id} className="grid grid-cols-12 gap-2 items-center">
-                                <input type="text" placeholder="Lot #" value={b.lot} onChange={(e) => setLocalBatches((prev) => prev.map((x, idx) => (idx === i ? { ...x, lot: e.target.value } : x)))} className="col-span-5 h-9 px-2.5 rounded-lg border border-[#E2E8F0] text-xs font-mono" />
-                                <input type="date" value={b.expiry} onChange={(e) => setLocalBatches((prev) => prev.map((x, idx) => (idx === i ? { ...x, expiry: e.target.value } : x)))} className="col-span-6 h-9 px-2 rounded-lg border border-[#E2E8F0] text-xs font-mono" />
-                                <button type="button" onClick={() => setLocalBatches((prev) => prev.filter((_, idx) => idx !== i))} className="col-span-1 text-slate-400 hover:text-[#DC2626] flex justify-center">
+                                <input type="text" placeholder={t.lot} value={b.lot} onChange={(e) => setLocalBatches((prev) => prev.map((x, idx) => (idx === i ? { ...x, lot: e.target.value } : x)))} className="col-span-4 h-9 px-2.5 rounded-lg border border-[#E2E8F0] text-xs font-mono" />
+                                <input type="date" value={b.expiry} onChange={(e) => setLocalBatches((prev) => prev.map((x, idx) => (idx === i ? { ...x, expiry: e.target.value } : x)))} className="col-span-4 h-9 px-2 rounded-lg border border-[#E2E8F0] text-xs font-mono" />
+                                <input type="number" min={1} step={1} required placeholder={t.qtyLabel} value={b.qty} onChange={(e) => setLocalBatches((prev) => prev.map((x, idx) => (idx === i ? { ...x, qty: e.target.value } : x)))} className="col-span-3 h-9 px-2 rounded-lg border border-[#E2E8F0] text-xs font-bold tabular-nums" />
+                                <button type="button" onClick={() => setLocalBatches((prev) => prev.filter((_, idx) => idx !== i))} className="col-span-1 text-[#94A3B8] hover:text-[#DC2626] flex justify-center">
                                     <Trash2 className="w-4 h-4" />
                                 </button>
                             </div>

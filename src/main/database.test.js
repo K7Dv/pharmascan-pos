@@ -290,7 +290,7 @@ describe('node:sqlite database controller', () => {
     expect(() => validateBackupFile(badFile)).toThrow();
   });
 
-  it('migrates legacy sales table and executes completeSale with FEFO batch deduction', async () => {
+  it('migrates legacy sales table and enforces strict FEFO, deletion, validation, and money math in completeSale', async () => {
     const { DatabaseSync } = await import('node:sqlite');
     const legacyDbPath = path.join(tmpDir, 'legacy', 'pharmascan.db');
     fs.mkdirSync(path.dirname(legacyDbPath), { recursive: true });
@@ -313,60 +313,355 @@ describe('node:sqlite database controller', () => {
     expect(saleCols.has('change_due')).toBe(true);
 
     // Seed product with 3 batches: empty expiry (last), 2028-02 (second), 2027-01 (first)
-    controller.upsertProduct({ id: 'p-fefo', code: '3400930000999', name: 'FEFO Drug', providerPrice: 100, stock: 10 });
+    controller.upsertProduct({ id: 'p-fefo', code: '3400930000999', name: 'FEFO Drug', providerPrice: 100.1, stock: 10 });
     controller.saveBatches([
       { id: 'b-null', productId: 'p-fefo', lot: 'NO-EXP', expiry: '', qty: 5 },
       { id: 'b-late', productId: 'p-fefo', lot: 'LATE', expiry: '2028-02-28', qty: 3 },
       { id: 'b-early', productId: 'p-fefo', lot: 'EARLY', expiry: '2027-01-31', qty: 2 },
     ]);
 
-    // Also add a product with zero batches and zero stock -> sale must still succeed
-    controller.upsertProduct({ id: 'p-nobatch', code: '6130001112223', name: 'No Batch Item', providerPrice: 50, stock: 0 });
+    // Zero-stock unbatched product + stocked unbatched product
+    controller.upsertProduct({ id: 'p-zero', code: '6130001112223', name: 'Zero Item', providerPrice: 50, stock: 0 });
+    controller.upsertProduct({ id: 'p-unbatched', code: '6130001112224', name: 'Unbatched Item', providerPrice: 50.2, stock: 4 });
 
-    // Sell 4 units of p-fefo (2 from EARLY -> 0, 2 from LATE -> 1, NO-EXP untouched at 5)
-    // and 2 units of p-nobatch (must succeed and clamp stock at 0)
+    // Validation errors roll back cleanly and return structured objects
+    const invalidQty = controller.completeSale({
+      items: [{ productId: 'p-fefo', code: '3400930000999', name: 'FEFO Drug', unitPrice: 100, qty: 1.5 }],
+    });
+    expect(invalidQty.ok).toBe(false);
+    expect(invalidQty.errorCode).toBe('INVALID_QTY');
+
+    const missingProd = controller.completeSale({
+      items: [{ productId: 'p-missing', code: '0', name: 'Ghost', unitPrice: 10, qty: 1 }],
+    });
+    expect(missingProd.ok).toBe(false);
+    expect(missingProd.errorCode).toBe('PRODUCT_NOT_FOUND');
+
+    const outOfStock = controller.completeSale({
+      items: [{ productId: 'p-zero', code: '6130001112223', name: 'Zero Item', unitPrice: 50, qty: 2 }],
+    });
+    expect(outOfStock.ok).toBe(false);
+    expect(outOfStock.errorCode).toBe('OUT_OF_STOCK');
+    expect(outOfStock.details).toMatchObject({ productId: 'p-zero', available: 0, requested: 2 });
+
+    // Duplicate lines aggregated beyond available stock (6 + 5 = 11 > 10)
+    const insufStock = controller.completeSale({
+      items: [
+        { productId: 'p-fefo', code: '3400930000999', name: 'FEFO Drug', unitPrice: 100.1, qty: 6 },
+        { productId: 'p-fefo', code: '3400930000999', name: 'FEFO Drug', unitPrice: 100.1, qty: 5 },
+      ],
+    });
+    expect(insufStock.ok).toBe(false);
+    expect(insufStock.errorCode).toBe('INSUFFICIENT_STOCK');
+    expect(insufStock.details).toMatchObject({ productId: 'p-fefo', available: 10, requested: 11 });
+
+    // Insufficient cash check
+    const insufCash = controller.completeSale({
+      items: [{ productId: 'p-fefo', code: '3400930000999', name: 'FEFO Drug', unitPrice: 100.1, qty: 2 }],
+      cashGiven: 100,
+    });
+    expect(insufCash.ok).toBe(false);
+    expect(insufCash.errorCode).toBe('INSUFFICIENT_CASH');
+    expect(insufCash.details).toMatchObject({ total: 200.2, cashGiven: 100, remaining: 100.2 });
+
+    // Confirm none of the failed sales mutated stock, batches, or sales table
+    expect(controller.listSales()).toHaveLength(0);
+    expect(controller.listProducts().find((p) => p.id === 'p-fefo').stock).toBe(10);
+
+    // Valid sale with duplicate p-fefo lines (2 + 2 = 4) + stocked unbatched item (2) + exact float math
     const res = controller.completeSale({
       items: [
-        { productId: 'p-fefo', code: '3400930000999', name: 'FEFO Drug', unitPrice: 100, qty: 4 },
-        { productId: 'p-nobatch', code: '6130001112223', name: 'No Batch Item', unitPrice: 50, qty: 2 },
+        { productId: 'p-fefo', code: '3400930000999', name: 'FEFO Drug', unitPrice: 100.1, qty: 2 },
+        { productId: 'p-fefo', code: '3400930000999', name: 'FEFO Drug', unitPrice: 100.1, qty: 2 },
+        { productId: 'p-unbatched', code: '6130001112224', name: 'Unbatched Item', unitPrice: 50.2, qty: 2 },
       ],
-      totalAmount: 500,
+      totalAmount: 99999, // Backend ignores client totalAmount
       cashGiven: 1000,
-      changeDue: 500,
     });
 
-    expect(res.sale.total).toBe(500);
+    expect(res.ok).toBe(true);
+    expect(res.sale.total).toBe(500.8); // 400.4 + 100.4
     expect(res.sale.cashGiven).toBe(1000);
-    expect(res.sale.changeDue).toBe(500);
-    expect(res.sale.items).toHaveLength(2);
-    expect(res.sale.items[0].batchId).toBe('b-early');
+    expect(res.sale.changeDue).toBe(499.2);
+    expect(res.sale.items).toHaveLength(3);
+    // Multi-batch consumption sets batch_id = null; unbatched sets batch_id = null
+    expect(res.sale.items[0].batchId).toBeNull();
+    expect(res.sale.items[2].batchId).toBeNull();
 
+    // b-early (qty 2) MUST be permanently DELETED; b-late reduced 3 -> 1; b-null untouched at 5
     const batchesAfter = Object.fromEntries(controller.listBatches().map((b) => [b.id, b.qty]));
-    expect(batchesAfter['b-early']).toBe(0);
+    expect(batchesAfter['b-early']).toBeUndefined();
     expect(batchesAfter['b-late']).toBe(1);
     expect(batchesAfter['b-null']).toBe(5);
-
     expect(controller.listProducts().find((p) => p.id === 'p-fefo').stock).toBe(6);
-    expect(controller.listProducts().find((p) => p.id === 'p-nobatch').stock).toBe(0);
+    expect(controller.listProducts().find((p) => p.id === 'p-unbatched').stock).toBe(2);
 
     // Sale logged in scan_history
     const history = controller.listScanHistory();
     expect(history[0].format).toBe('Sale');
-    expect(history[0].price).toBe(500);
+    expect(history[0].price).toBe(500.8);
 
-    // Deducting remaining 6 units depletes LATE (1) then NO-EXP (5) -> both 0
-    controller.completeSale({
-      items: [{ productId: 'p-fefo', code: '3400930000999', name: 'FEFO Drug', unitPrice: 100, qty: 8 }],
-      totalAmount: 800,
-      cashGiven: 800,
-      changeDue: 0,
+    // Partial consumption of single surviving batch (qty 1? take 1 from b-late -> depleted & deleted -> batch_id = null)
+    const depleteLate = controller.completeSale({
+      items: [{ productId: 'p-fefo', code: '3400930000999', name: 'FEFO Drug', unitPrice: 100.1, qty: 1 }],
     });
-    const batchesDepleted = Object.fromEntries(controller.listBatches().map((b) => [b.id, b.qty]));
-    expect(batchesDepleted['b-early']).toBe(0);
-    expect(batchesDepleted['b-late']).toBe(0);
-    expect(batchesDepleted['b-null']).toBe(0);
-    expect(controller.listProducts().find((p) => p.id === 'p-fefo').stock).toBe(0);
+    expect(depleteLate.ok).toBe(true);
+    expect(depleteLate.sale.cashGiven).toBeNull();
+    expect(depleteLate.sale.changeDue).toBeNull();
+    expect(depleteLate.sale.items[0].batchId).toBeNull();
+    expect(controller.listBatches().find((b) => b.id === 'b-late')).toBeUndefined();
+
+    // Partial consumption of single surviving batch (b-null: 5 -> 3) preserves batch_id = 'b-null'
+    const partialNull = controller.completeSale({
+      items: [{ productId: 'p-fefo', code: '3400930000999', name: 'FEFO Drug', unitPrice: 100.1, qty: 2 }],
+    });
+    expect(partialNull.ok).toBe(true);
+    expect(partialNull.sale.items[0].batchId).toBe('b-null');
+    expect(controller.listBatches().find((b) => b.id === 'b-null').qty).toBe(3);
+    expect(controller.listProducts().find((p) => p.id === 'p-fefo').stock).toBe(3);
+
     expect(controller.listSales(1)).toHaveLength(1);
-    expect(controller.listSales(10)).toHaveLength(2);
+    expect(controller.listSales(10)).toHaveLength(3);
+  });
+
+  it('handles multi-batch FEFO partial depletion, exact deletion, and preserves historical sale_items', () => {
+    controller = createDatabaseController({ dbPath, isPackaged: true });
+    controller.open();
+
+    controller.upsertProduct({
+      id: 'p-ab',
+      code: '3400930001001',
+      name: 'AB Drug',
+      providerPrice: 100,
+      stock: 10,
+      batches: [
+        { id: 'b-a', lot: 'LOT-A', expiry: '2027-01-15', qty: 4 },
+        { id: 'b-b', lot: 'LOT-B', expiry: '2027-08-20', qty: 6 },
+      ],
+    });
+
+    // Partial depletion: sell 3 -> Batch A becomes 1, Batch B stays 6, stock === 7
+    const partial = controller.completeSale({
+      items: [{ productId: 'p-ab', code: '3400930001001', name: 'AB Drug', unitPrice: 100, qty: 3 }],
+    });
+    expect(partial.ok).toBe(true);
+    expect(partial.state.batches.find((b) => b.id === 'b-a').qty).toBe(1);
+    expect(partial.state.batches.find((b) => b.id === 'b-b').qty).toBe(6);
+    expect(partial.state.products.find((p) => p.id === 'p-ab').stock).toBe(7);
+    expect(partial.sale.items[0].batchId).toBe('b-a');
+
+    // Exact depletion: sell 1 more -> Batch A deleted permanently, sale_items preserved, Batch B === 6, stock === 6
+    const exact = controller.completeSale({
+      items: [{ productId: 'p-ab', code: '3400930001001', name: 'AB Drug', unitPrice: 100, qty: 1 }],
+    });
+    expect(exact.ok).toBe(true);
+    expect(controller.listBatches().find((b) => b.id === 'b-a')).toBeUndefined();
+    expect(exact.state.batches.find((b) => b.id === 'b-a')).toBeUndefined();
+    expect(exact.state.batches.find((b) => b.id === 'b-b').qty).toBe(6);
+    expect(exact.state.products.find((p) => p.id === 'p-ab').stock).toBe(6);
+
+    // Historical sale_items rows remain intact (2 sales total)
+    const allSales = controller.listSales();
+    expect(allSales).toHaveLength(2);
+    expect(allSales[0].items).toHaveLength(1);
+    expect(allSales[1].items).toHaveLength(1);
+  });
+
+  it('handles cross-batch FEFO spanning (4 + 6 = 10, sell 7) and full depletion to zero', () => {
+    controller = createDatabaseController({ dbPath, isPackaged: true });
+    controller.open();
+
+    controller.upsertProduct({
+      id: 'p-span',
+      code: '3400930001002',
+      name: 'Span Drug',
+      providerPrice: 150,
+      stock: 10,
+      batches: [
+        { id: 'b-sa', lot: 'SPAN-A', expiry: '2027-01-15', qty: 4 },
+        { id: 'b-sb', lot: 'SPAN-B', expiry: '2027-08-20', qty: 6 },
+      ],
+    });
+
+    // Sell 7 -> Batch A deleted, Batch B becomes 3, stock === 3
+    const spanRes = controller.completeSale({
+      items: [{ productId: 'p-span', code: '3400930001002', name: 'Span Drug', unitPrice: 150, qty: 7 }],
+    });
+    expect(spanRes.ok).toBe(true);
+    expect(controller.listBatches().find((b) => b.id === 'b-sa')).toBeUndefined();
+    expect(spanRes.state.batches.find((b) => b.id === 'b-sb').qty).toBe(3);
+    expect(spanRes.state.products.find((p) => p.id === 'p-span').stock).toBe(3);
+
+    // Sell remaining 3 -> Batch B deleted, 0 batches for product, stock === 0
+    const zeroRes = controller.completeSale({
+      items: [{ productId: 'p-span', code: '3400930001002', name: 'Span Drug', unitPrice: 150, qty: 3 }],
+    });
+    expect(zeroRes.ok).toBe(true);
+    expect(zeroRes.state.batches.filter((b) => b.productId === 'p-span')).toHaveLength(0);
+    expect(controller.listBatches().filter((b) => b.productId === 'p-span')).toHaveLength(0);
+    expect(zeroRes.state.products.find((p) => p.id === 'p-span').stock).toBe(0);
+  });
+
+  it('rejects oversell, zero-stock, and multi-item partial failure with full atomic rollback', () => {
+    controller = createDatabaseController({ dbPath, isPackaged: true });
+    const db = controller.open();
+
+    controller.upsertProduct({
+      id: 'p-10',
+      code: '3400930001003',
+      name: 'Ten Stock',
+      providerPrice: 100,
+      stock: 10,
+      batches: [{ id: 'b-10', lot: 'L10', expiry: '2027-09-01', qty: 10 }],
+    });
+    controller.upsertProduct({ id: 'p-5', code: '3400930001004', name: 'Five Stock', providerPrice: 200, stock: 5 });
+    controller.upsertProduct({ id: 'p-0', code: '3400930001005', name: 'Zero Stock', providerPrice: 100, stock: 0 });
+
+    // Oversell 20 when only 10 available
+    const oversell = controller.completeSale({
+      items: [{ productId: 'p-10', code: '3400930001003', name: 'Ten Stock', unitPrice: 100, qty: 20 }],
+    });
+    expect(oversell.ok).toBe(false);
+    expect(oversell.errorCode).toBe('INSUFFICIENT_STOCK');
+    expect(oversell.details).toMatchObject({ available: 10, requested: 20 });
+    expect(controller.listSales()).toHaveLength(0);
+    expect(controller.listBatches().find((b) => b.id === 'b-10').qty).toBe(10);
+    expect(controller.listProducts().find((p) => p.id === 'p-10').stock).toBe(10);
+
+    // Zero stock rejection
+    const zeroSell = controller.completeSale({
+      items: [{ productId: 'p-0', code: '3400930001005', name: 'Zero Stock', unitPrice: 100, qty: 1 }],
+    });
+    expect(zeroSell.ok).toBe(false);
+    expect(zeroSell.errorCode).toBe('OUT_OF_STOCK');
+    expect(controller.listSales()).toHaveLength(0);
+    expect(db.prepare('SELECT COUNT(*) AS cnt FROM sale_items').get().cnt).toBe(0);
+
+    // Multi-item sale where item 1 is valid (qty 2 of 5) and item 2 oversells (qty 20 of 10)
+    const multiFail = controller.completeSale({
+      items: [
+        { productId: 'p-5', code: '3400930001004', name: 'Five Stock', unitPrice: 200, qty: 2 },
+        { productId: 'p-10', code: '3400930001003', name: 'Ten Stock', unitPrice: 100, qty: 20 },
+      ],
+    });
+    expect(multiFail.ok).toBe(false);
+    expect(multiFail.errorCode).toBe('INSUFFICIENT_STOCK');
+    expect(controller.listProducts().find((p) => p.id === 'p-5').stock).toBe(5);
+    expect(controller.listProducts().find((p) => p.id === 'p-10').stock).toBe(10);
+    expect(controller.listBatches().find((b) => b.id === 'b-10').qty).toBe(10);
+    expect(controller.listSales()).toHaveLength(0);
+    expect(db.prepare('SELECT COUNT(*) AS cnt FROM sale_items').get().cnt).toBe(0);
+  });
+
+  it('rejects cash underpayment with remaining amount and rolls back all stock changes', () => {
+    controller = createDatabaseController({ dbPath, isPackaged: true });
+    controller.open();
+
+    controller.upsertProduct({
+      id: 'p-cash',
+      code: '3400930001006',
+      name: 'Cash Drug',
+      providerPrice: 500,
+      stock: 4,
+      batches: [{ id: 'b-cash', lot: 'LCASH', expiry: '2027-10-01', qty: 4 }],
+    });
+
+    const underpaid = controller.completeSale({
+      items: [{ productId: 'p-cash', code: '3400930001006', name: 'Cash Drug', unitPrice: 500, qty: 1 }],
+      cashGiven: 300,
+    });
+    expect(underpaid.ok).toBe(false);
+    expect(underpaid.errorCode).toBe('INSUFFICIENT_CASH');
+    expect(underpaid.details).toMatchObject({ remaining: 200 });
+    expect(controller.listSales()).toHaveLength(0);
+    expect(controller.listBatches().find((b) => b.id === 'b-cash').qty).toBe(4);
+    expect(controller.listProducts().find((p) => p.id === 'p-cash').stock).toBe(4);
+  });
+
+  it('migrates legacy sale_items.batch_id NO ACTION FK to ON DELETE SET NULL before depleting a batch', async () => {
+    const { DatabaseSync } = await import('node:sqlite');
+    const legacyFkPath = path.join(tmpDir, 'legacy-fk', 'pharmascan.db');
+    fs.mkdirSync(path.dirname(legacyFkPath), { recursive: true });
+    const rawDb = new DatabaseSync(legacyFkPath);
+    rawDb.exec(`
+      CREATE TABLE products (
+        id TEXT PRIMARY KEY,
+        code TEXT NOT NULL,
+        alt_codes TEXT NOT NULL DEFAULT '[]',
+        format TEXT NOT NULL DEFAULT 'Manual',
+        name TEXT NOT NULL,
+        dci TEXT NOT NULL DEFAULT '',
+        brand TEXT NOT NULL DEFAULT '',
+        tags TEXT NOT NULL DEFAULT '[]',
+        purchase_price REAL,
+        provider_price REAL NOT NULL DEFAULT 0,
+        custom_price REAL,
+        stock REAL NOT NULL DEFAULT 0,
+        source TEXT NOT NULL DEFAULT 'manual',
+        notes TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE batches (
+        id TEXT PRIMARY KEY,
+        product_id TEXT NOT NULL,
+        lot TEXT NOT NULL DEFAULT '',
+        expiry_date TEXT NOT NULL DEFAULT '',
+        serial TEXT NOT NULL DEFAULT '',
+        qty REAL NOT NULL DEFAULT 0,
+        FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+      );
+      CREATE TABLE sales (
+        id TEXT PRIMARY KEY,
+        created_at TEXT NOT NULL,
+        total REAL NOT NULL DEFAULT 0,
+        cash_given REAL,
+        change_due REAL,
+        payment_method TEXT NOT NULL DEFAULT 'cash',
+        note TEXT NOT NULL DEFAULT ''
+      );
+      CREATE TABLE sale_items (
+        id TEXT PRIMARY KEY,
+        sale_id TEXT NOT NULL,
+        product_id TEXT,
+        batch_id TEXT,
+        code TEXT NOT NULL DEFAULT '',
+        name TEXT NOT NULL,
+        qty REAL NOT NULL DEFAULT 1,
+        unit_price REAL NOT NULL DEFAULT 0,
+        line_total REAL NOT NULL DEFAULT 0,
+        FOREIGN KEY (sale_id) REFERENCES sales(id) ON DELETE CASCADE,
+        FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL,
+        FOREIGN KEY (batch_id) REFERENCES batches(id)
+      );
+      INSERT INTO products (id, code, name, provider_price, stock, updated_at)
+        VALUES ('p-leg', '3400930001007', 'Legacy FK Drug', 100, 1, '2026-01-01T00:00:00Z');
+      INSERT INTO batches (id, product_id, lot, expiry_date, qty)
+        VALUES ('b-leg', 'p-leg', 'LEG-1', '2027-02-01', 1);
+      INSERT INTO sales (id, created_at, total)
+        VALUES ('s-prev', '2026-01-02T00:00:00Z', 100);
+      INSERT INTO sale_items (id, sale_id, product_id, batch_id, code, name, qty, unit_price, line_total)
+        VALUES ('si-prev', 's-prev', 'p-leg', 'b-leg', '3400930001007', 'Legacy FK Drug', 1, 100, 100);
+    `);
+    rawDb.close();
+
+    controller = createDatabaseController({ dbPath: legacyFkPath, isPackaged: true });
+    const db = controller.open();
+
+    const fk = db.prepare('PRAGMA foreign_key_list(sale_items);').all().find((r) => r.from === 'batch_id');
+    expect(fk.on_delete).toBe('SET NULL');
+    expect(db.prepare('PRAGMA foreign_key_check;').all()).toHaveLength(0);
+
+    // Completing a sale that depletes & deletes b-leg must NOT throw SQLITE_CONSTRAINT_FOREIGNKEY
+    const res = controller.completeSale({
+      items: [{ productId: 'p-leg', code: '3400930001007', name: 'Legacy FK Drug', unitPrice: 100, qty: 1 }],
+    });
+    expect(res.ok).toBe(true);
+    expect(controller.listBatches().find((b) => b.id === 'b-leg')).toBeUndefined();
+    expect(res.state.batches.filter((b) => b.productId === 'p-leg')).toHaveLength(0);
+    expect(res.state.products.find((p) => p.id === 'p-leg').stock).toBe(0);
+
+    // Historical sale_item is preserved with batch_id === null
+    const prevItem = db.prepare('SELECT id, batch_id FROM sale_items WHERE id = ?').get('si-prev');
+    expect(prevItem).toEqual({ id: 'si-prev', batch_id: null });
   });
 });

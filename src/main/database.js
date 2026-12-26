@@ -29,6 +29,20 @@ function toFiniteNumber(value, fallback = 0) {
   return Number.isFinite(num) ? num : fallback;
 }
 
+function clampStockInt(value) {
+  return Math.max(0, Math.floor(Number(value) || 0));
+}
+
+function roundMoney(n) {
+  return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+}
+
+const FEFO_ORDER_SQL = `
+  CASE WHEN expiry_date IS NULL OR TRIM(expiry_date) = '' THEN 1 ELSE 0 END ASC,
+  expiry_date ASC,
+  rowid ASC
+`;
+
 function normalizeStringArray(value) {
   if (Array.isArray(value)) {
     return value.map((s) => String(s).trim()).filter(Boolean);
@@ -270,6 +284,98 @@ function ensureSchema(db) {
   if (!saleCols.has('change_due')) {
     db.exec('ALTER TABLE sales ADD COLUMN change_due REAL;');
   }
+
+  migrateSaleItemsForeignKey(db);
+  reconcileBatchStocks(db);
+}
+
+function migrateSaleItemsForeignKey(db) {
+  const fks = db.prepare('PRAGMA foreign_key_list(sale_items);').all();
+  if (fks.length === 0) return;
+
+  const batchFk = fks.find((fk) => fk.from === 'batch_id' && fk.table === 'batches');
+  if (batchFk && String(batchFk.on_delete).toUpperCase() === 'SET NULL') {
+    return;
+  }
+
+  db.exec('PRAGMA foreign_keys = OFF;');
+  try {
+    withTransaction(db, () => {
+      db.exec(`
+        CREATE TABLE sale_items_new (
+          id TEXT PRIMARY KEY,
+          sale_id TEXT NOT NULL,
+          product_id TEXT,
+          batch_id TEXT,
+          code TEXT NOT NULL DEFAULT '',
+          name TEXT NOT NULL,
+          qty REAL NOT NULL DEFAULT 1,
+          unit_price REAL NOT NULL DEFAULT 0,
+          line_total REAL NOT NULL DEFAULT 0,
+          FOREIGN KEY (sale_id) REFERENCES sales(id) ON DELETE CASCADE,
+          FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL,
+          FOREIGN KEY (batch_id) REFERENCES batches(id) ON DELETE SET NULL
+        );
+
+        INSERT INTO sale_items_new (id, sale_id, product_id, batch_id, code, name, qty, unit_price, line_total)
+        SELECT id, sale_id, product_id, batch_id, code, name, qty, unit_price, line_total
+        FROM sale_items;
+
+        DROP TABLE sale_items;
+        ALTER TABLE sale_items_new RENAME TO sale_items;
+        CREATE INDEX IF NOT EXISTS idx_sale_items_sale_id ON sale_items(sale_id);
+      `);
+    });
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON;');
+  }
+
+  const violations = db.prepare('PRAGMA foreign_key_check;').all();
+  if (violations.length > 0) {
+    throw new Error(`Foreign key check failed after sale_items migration: ${JSON.stringify(violations)}`);
+  }
+}
+
+function reconcileBatchStocks(db) {
+  withTransaction(db, () => {
+    const productsWithBatches = db.prepare(`
+      SELECT DISTINCT p.id, p.stock
+      FROM products p
+      INNER JOIN batches b ON b.product_id = p.id
+    `).all();
+
+    const positiveSumStmt = db.prepare(
+      'SELECT COALESCE(SUM(qty), 0) AS total FROM batches WHERE product_id = ? AND qty > 0'
+    );
+    const earliestBatchStmt = db.prepare(
+      `SELECT id FROM batches WHERE product_id = ? ORDER BY ${FEFO_ORDER_SQL} LIMIT 1`
+    );
+    const deleteZeroStmt = db.prepare('DELETE FROM batches WHERE product_id = ? AND qty <= 0');
+    const deleteOtherZeroStmt = db.prepare(
+      'DELETE FROM batches WHERE product_id = ? AND id != ? AND qty <= 0'
+    );
+    const setBatchQtyStmt = db.prepare('UPDATE batches SET qty = ? WHERE id = ?');
+    const setProductStockStmt = db.prepare('UPDATE products SET stock = ? WHERE id = ?');
+
+    for (const prod of productsWithBatches) {
+      const batchSum = Number(positiveSumStmt.get(prod.id).total || 0);
+      const productStock = Number(prod.stock || 0);
+
+      if (batchSum > 0) {
+        deleteZeroStmt.run(prod.id);
+        setProductStockStmt.run(batchSum, prod.id);
+      } else if (productStock > 0) {
+        const earliest = earliestBatchStmt.get(prod.id);
+        if (earliest) {
+          setBatchQtyStmt.run(productStock, earliest.id);
+          deleteOtherZeroStmt.run(prod.id, earliest.id);
+        }
+      } else {
+        deleteZeroStmt.run(prod.id);
+        setProductStockStmt.run(0, prod.id);
+      }
+    }
+  });
 }
 
 function makeId(prefix) {
@@ -347,12 +453,59 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
     `);
   }
 
+  function syncProductStockInternal(productId, fallbackStock) {
+    const row = db
+      .prepare('SELECT COUNT(*) AS cnt, COALESCE(SUM(qty), 0) AS total FROM batches WHERE product_id = ? AND qty > 0')
+      .get(productId);
+    const count = Number(row.cnt || 0);
+    const nextStock = count > 0 ? Number(row.total || 0) : clampStockInt(fallbackStock);
+    db.prepare('UPDATE products SET stock = ? WHERE id = ?').run(nextStock, productId);
+    return nextStock;
+  }
+
+  function replaceProductBatchesInternal(productId, batchList) {
+    const validBatches = (Array.isArray(batchList) ? batchList : []).filter(
+      (b) => toFiniteNumber(b?.qty, 0) > 0
+    );
+    const upsertBatchStmt = db.prepare(`
+      INSERT INTO batches (id, product_id, lot, expiry_date, serial, qty)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        product_id = excluded.product_id,
+        lot = excluded.lot,
+        expiry_date = excluded.expiry_date,
+        serial = excluded.serial,
+        qty = excluded.qty
+    `);
+    const existingRows = db.prepare('SELECT id FROM batches WHERE product_id = ?').all(productId);
+    const keepIds = new Set();
+    for (const raw of validBatches) {
+      const id = String(raw.id || makeId('b'));
+      keepIds.add(id);
+      upsertBatchStmt.run(
+        id,
+        productId,
+        String(raw.lot || '').trim(),
+        String(raw.expiry ?? raw.expiryDate ?? '').trim(),
+        String(raw.serial || '').trim(),
+        toFiniteNumber(raw.qty, 0)
+      );
+    }
+    for (const row of existingRows) {
+      if (!keepIds.has(row.id)) {
+        db.prepare('DELETE FROM batches WHERE id = ?').run(row.id);
+      }
+    }
+    return validBatches;
+  }
+
   function saveProductsInternal(items) {
     const stmt = upsertProductStmt();
     const keepIds = new Set();
     for (const raw of items) {
       const id = String(raw.id || makeId('p'));
       keepIds.add(id);
+      const initialStock = clampStockInt(raw.stock);
       stmt.run(
         id,
         String(raw.code || '').trim(),
@@ -365,17 +518,25 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
         toNullableNumber(raw.purchasePrice),
         toFiniteNumber(raw.providerPrice, 0),
         toNullableNumber(raw.customPrice),
-        toFiniteNumber(raw.stock, 0),
+        initialStock,
         String(raw.source || 'manual'),
         String(raw.notes || ''),
         String(raw.updatedAt || new Date().toISOString())
       );
+      if (Array.isArray(raw.batches)) {
+        replaceProductBatchesInternal(id, raw.batches);
+      }
+      syncProductStockInternal(id, initialStock);
     }
     deleteMissingIds(db, 'products', keepIds);
     markInitialized(db);
   }
 
   function saveBatchesInternal(items) {
+    const validItems = items.filter((raw) => toFiniteNumber(raw?.qty, 0) > 0);
+    const affectedProductIds = new Set(
+      db.prepare('SELECT DISTINCT product_id FROM batches').all().map((r) => r.product_id)
+    );
     const stmt = db.prepare(`
       INSERT INTO batches (id, product_id, lot, expiry_date, serial, qty)
       VALUES (?, ?, ?, ?, ?, ?)
@@ -387,12 +548,14 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
         qty = excluded.qty
     `);
     const keepIds = new Set();
-    for (const raw of items) {
+    for (const raw of validItems) {
       const id = String(raw.id || makeId('b'));
+      const productId = String(raw.productId || '');
       keepIds.add(id);
+      affectedProductIds.add(productId);
       stmt.run(
         id,
-        String(raw.productId || ''),
+        productId,
         String(raw.lot || '').trim(),
         String(raw.expiry ?? raw.expiryDate ?? '').trim(),
         String(raw.serial || '').trim(),
@@ -400,6 +563,14 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
       );
     }
     deleteMissingIds(db, 'batches', keepIds);
+
+    const getProductStockStmt = db.prepare('SELECT stock FROM products WHERE id = ?');
+    for (const productId of affectedProductIds) {
+      const prod = getProductStockStmt.get(productId);
+      if (prod) {
+        syncProductStockInternal(productId, prod.stock);
+      }
+    }
     markInitialized(db);
   }
 
@@ -420,6 +591,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
     if (!product || typeof product !== 'object') throw new TypeError('Product must be an object');
     const id = String(product.id || makeId('p'));
     withTransaction(getDb(), () => {
+      const initialStock = clampStockInt(product.stock);
       upsertProductStmt().run(
         id,
         String(product.code || '').trim(),
@@ -432,11 +604,15 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
         toNullableNumber(product.purchasePrice),
         toFiniteNumber(product.providerPrice, 0),
         toNullableNumber(product.customPrice),
-        toFiniteNumber(product.stock, 0),
+        initialStock,
         String(product.source || 'manual'),
         String(product.notes || ''),
         String(product.updatedAt || new Date().toISOString())
       );
+      if (Array.isArray(product.batches)) {
+        replaceProductBatchesInternal(id, product.batches);
+      }
+      syncProductStockInternal(id, initialStock);
       markInitialized(db);
     });
     const row = getDb().prepare('SELECT * FROM products WHERE id = ?').get(id);
@@ -455,6 +631,13 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
   function listBatches() {
     return getDb()
       .prepare('SELECT * FROM batches ORDER BY rowid ASC')
+      .all()
+      .map(mapBatchRow);
+  }
+
+  function listActiveBatches() {
+    return getDb()
+      .prepare(`SELECT * FROM batches WHERE qty > 0 ORDER BY ${FEFO_ORDER_SQL}`)
       .all()
       .map(mapBatchRow);
   }
@@ -572,96 +755,236 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
   }
 
   function completeSale(payload = {}) {
-    const { items, totalAmount, cashGiven, changeDue, paymentMethod = 'cash', note = '' } = payload || {};
-    if (!Array.isArray(items) || items.length === 0) {
-      throw new Error('Sale must include at least one item');
-    }
-
-    const saleId = makeId('sale');
+    const { items, cashGiven, paymentMethod = 'cash', note = '' } = payload || {};
     const now = new Date();
+    const saleId = makeId('sale');
     const createdAt = now.toISOString();
     const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 
-    withTransaction(getDb(), () => {
-      const productExistsStmt = db.prepare('SELECT id FROM products WHERE id = ?');
-      const fefoBatchesStmt = db.prepare(`
-        SELECT id, qty, expiry_date
-        FROM batches
-        WHERE product_id = ? AND qty > 0
-        ORDER BY
-          CASE WHEN expiry_date IS NULL OR TRIM(expiry_date) = '' THEN 1 ELSE 0 END ASC,
-          expiry_date ASC,
-          rowid ASC
-      `);
-      const decBatchStmt = db.prepare('UPDATE batches SET qty = MAX(0, qty - ?) WHERE id = ?');
-      const decProductStmt = db.prepare('UPDATE products SET stock = MAX(0, stock - ?), updated_at = ? WHERE id = ?');
-      const insertItemStmt = db.prepare(`
+    const database = getDb();
+    database.exec('BEGIN IMMEDIATE');
+    const rollbackAndFail = (errorCode, message, details) => {
+      try {
+        database.exec('ROLLBACK');
+      } catch {
+        // Ignore if already rolled back
+      }
+      return { ok: false, errorCode, message, details, state: getAllState() };
+    };
+
+    try {
+      if (!Array.isArray(items) || items.length === 0) {
+        return rollbackAndFail('INVALID_QTY', 'Invalid quantity or price', {
+          productId: null,
+          requested: 0,
+        });
+      }
+
+      // 1. Validate every individual line item and aggregate quantities by productId
+      const normalizedItems = [];
+      const qtyByProduct = new Map();
+      for (const raw of items) {
+        const rawQty = raw?.qty;
+        const rawPrice = raw?.unitPrice;
+        const parsedPrice =
+          rawPrice === null || rawPrice === undefined || rawPrice === '' ? NaN : Number(rawPrice);
+
+        if (
+          typeof rawQty !== 'number' ||
+          !Number.isInteger(rawQty) ||
+          rawQty <= 0 ||
+          !Number.isFinite(parsedPrice) ||
+          parsedPrice < 0
+        ) {
+          return rollbackAndFail('INVALID_QTY', 'Invalid quantity or price', {
+            productId: raw?.productId ?? null,
+            requested: rawQty ?? null,
+          });
+        }
+
+        const unitPrice = roundMoney(parsedPrice);
+        const lineTotal = roundMoney(rawQty * unitPrice);
+        const productId = raw?.productId ? String(raw.productId) : '';
+        normalizedItems.push({
+          id: makeId('si'),
+          productId,
+          code: String(raw?.code || ''),
+          name: String(raw?.name ?? raw?.productName ?? ''),
+          qty: rawQty,
+          unitPrice,
+          lineTotal,
+        });
+        qtyByProduct.set(productId, (qtyByProduct.get(productId) || 0) + rawQty);
+      }
+
+      // Validate product existence and authoritative available stock S(p)
+      const selectProductStmt = database.prepare('SELECT id, name, stock FROM products WHERE id = ?');
+      const fefoBatchesStmt = database.prepare(
+        `SELECT * FROM batches WHERE product_id = ? AND qty > 0 ORDER BY ${FEFO_ORDER_SQL}`
+      );
+
+      const productPlans = new Map();
+      for (const [productId, requestedQty] of qtyByProduct.entries()) {
+        if (!productId) {
+          return rollbackAndFail('PRODUCT_NOT_FOUND', 'Product not found', { productId: null });
+        }
+        const product = selectProductStmt.get(productId);
+        if (!product) {
+          return rollbackAndFail('PRODUCT_NOT_FOUND', 'Product not found', { productId });
+        }
+        const activeBatches = fefoBatchesStmt.all(productId);
+        const available =
+          activeBatches.length > 0
+            ? activeBatches.reduce((sum, b) => sum + Number(b.qty || 0), 0)
+            : clampStockInt(product.stock);
+
+        if (available === 0) {
+          return rollbackAndFail('OUT_OF_STOCK', 'Product is out of stock', {
+            productId,
+            name: product.name,
+            available: 0,
+            requested: requestedQty,
+          });
+        }
+        if (requestedQty > available) {
+          return rollbackAndFail('INSUFFICIENT_STOCK', 'Requested quantity exceeds available stock', {
+            productId,
+            name: product.name,
+            available,
+            requested: requestedQty,
+          });
+        }
+        productPlans.set(productId, { product, activeBatches, available, requestedQty });
+      }
+
+      // 2. Exact monetary math (authoritative backend total)
+      const total = roundMoney(normalizedItems.reduce((sum, it) => sum + it.lineTotal, 0));
+      let cashGivenVal = null;
+      let changeDueVal = null;
+      if (cashGiven !== null && cashGiven !== undefined && cashGiven !== '') {
+        const cashNum = Number(cashGiven);
+        if (!Number.isFinite(cashNum)) {
+          return rollbackAndFail('INSUFFICIENT_CASH', 'Cash given is less than total', {
+            total,
+            cashGiven,
+            remaining: total,
+          });
+        }
+        const parsedCash = roundMoney(cashNum);
+        if (parsedCash < total) {
+          return rollbackAndFail('INSUFFICIENT_CASH', 'Cash given is less than total', {
+            total,
+            cashGiven: parsedCash,
+            remaining: roundMoney(total - parsedCash),
+          });
+        }
+        cashGivenVal = parsedCash;
+        changeDueVal = roundMoney(parsedCash - total);
+      }
+
+      // 3. Insert sale, deduct FEFO once per product, delete depleted batches
+      database
+        .prepare(`
+          INSERT INTO sales (id, created_at, total, cash_given, change_due, payment_method, note)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          saleId,
+          createdAt,
+          total,
+          cashGivenVal,
+          changeDueVal,
+          String(paymentMethod || 'cash'),
+          String(note || '')
+        );
+
+      const deleteBatchStmt = database.prepare('DELETE FROM batches WHERE id = ?');
+      const updateBatchQtyStmt = database.prepare('UPDATE batches SET qty = ? WHERE id = ?');
+      const updateProductTimestampStmt = database.prepare(
+        'UPDATE products SET updated_at = ? WHERE id = ?'
+      );
+      const decUnbatchedProductStmt = database.prepare(
+        'UPDATE products SET stock = stock - ?, updated_at = ? WHERE id = ?'
+      );
+      const insertItemStmt = database.prepare(`
         INSERT INTO sale_items (id, sale_id, product_id, batch_id, code, name, qty, unit_price, line_total)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
 
-      const normalizedItems = items.map((raw) => {
-        const qty = toFiniteNumber(raw.qty ?? raw.quantity, 0);
-        if (qty <= 0) {
-          throw new Error('Sale item quantity must be greater than zero');
+      const productBatchIdMap = new Map();
+      for (const [productId, plan] of productPlans.entries()) {
+        if (plan.activeBatches.length > 0) {
+          let remaining = plan.requestedQty;
+          const consumedBatches = [];
+          for (const batch of plan.activeBatches) {
+            if (remaining <= 0) break;
+            const batchQty = Number(batch.qty || 0);
+            const deduct = Math.min(remaining, batchQty);
+            const newQty = batchQty - deduct;
+            remaining -= deduct;
+            consumedBatches.push({ id: batch.id, survived: newQty > 0 });
+            if (newQty === 0) {
+              deleteBatchStmt.run(batch.id);
+            } else {
+              updateBatchQtyStmt.run(newQty, batch.id);
+            }
+          }
+          if (remaining !== 0) {
+            throw new Error(`FEFO invariant violated for product ${productId}: remaining=${remaining}`);
+          }
+          const updatedStock = syncProductStockInternal(productId, 0);
+          updateProductTimestampStmt.run(createdAt, productId);
+          if (updatedStock !== plan.available - plan.requestedQty || updatedStock < 0) {
+            throw new Error(
+              `Stock invariant violated for product ${productId}: expected ${plan.available - plan.requestedQty}, got ${updatedStock}`
+            );
+          }
+          productBatchIdMap.set(
+            productId,
+            consumedBatches.length === 1 && consumedBatches[0].survived ? consumedBatches[0].id : null
+          );
+        } else {
+          decUnbatchedProductStmt.run(plan.requestedQty, createdAt, productId);
+          productBatchIdMap.set(productId, null);
         }
-        const unitPrice = toFiniteNumber(raw.unitPrice, 0);
-        const candidatePid = raw.productId ? String(raw.productId) : null;
-        const validPid = candidatePid && productExistsStmt.get(candidatePid) ? candidatePid : null;
-        return {
-          id: makeId('si'),
-          productId: validPid,
-          code: String(raw.code || ''),
-          name: String(raw.name ?? raw.productName ?? ''),
-          qty,
-          unitPrice,
-          lineTotal: toFiniteNumber(raw.lineTotal, qty * unitPrice),
-        };
-      });
-
-      const computedTotal = normalizedItems.reduce((sum, it) => sum + it.lineTotal, 0);
-      const total = totalAmount !== undefined && totalAmount !== null && Number.isFinite(Number(totalAmount))
-        ? Number(totalAmount)
-        : computedTotal;
-      const cashGivenVal = toNullableNumber(cashGiven);
-      const changeDueVal = changeDue !== undefined && changeDue !== null && changeDue !== ''
-        ? toNullableNumber(changeDue)
-        : (cashGivenVal !== null ? Math.max(0, cashGivenVal - total) : null);
-
-      db.prepare(`
-        INSERT INTO sales (id, created_at, total, cash_given, change_due, payment_method, note)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-      `).run(saleId, createdAt, total, cashGivenVal, changeDueVal, String(paymentMethod || 'cash'), String(note || ''));
+      }
 
       for (const it of normalizedItems) {
-        let firstBatchId = null;
-        if (it.productId) {
-          const batches = fefoBatchesStmt.all(it.productId);
-          let remaining = it.qty;
-          for (const batch of batches) {
-            if (remaining <= 0) break;
-            const take = Math.min(remaining, Number(batch.qty || 0));
-            if (take <= 0) continue;
-            if (!firstBatchId) firstBatchId = batch.id;
-            decBatchStmt.run(take, batch.id);
-            remaining -= take;
-          }
-          decProductStmt.run(it.qty, createdAt, it.productId);
-        }
-        insertItemStmt.run(it.id, saleId, it.productId, firstBatchId, it.code, it.name, it.qty, it.unitPrice, it.lineTotal);
+        insertItemStmt.run(
+          it.id,
+          saleId,
+          it.productId,
+          productBatchIdMap.get(it.productId) ?? null,
+          it.code,
+          it.name,
+          it.qty,
+          it.unitPrice,
+          it.lineTotal
+        );
       }
 
       const totalUnits = normalizedItems.reduce((sum, it) => sum + it.qty, 0);
       const label = `Sale (${totalUnits} ${totalUnits === 1 ? 'item' : 'items'})`;
-      db.prepare(`
-        INSERT INTO scan_history (id, product_id, name, code, format, price, timestamp, scanned_at)
-        VALUES (?, NULL, ?, ?, 'Sale', ?, ?, ?)
-      `).run(makeId('sh-sale'), label, saleId, total, hhmm, now.getTime());
+      database
+        .prepare(`
+          INSERT INTO scan_history (id, product_id, name, code, format, price, timestamp, scanned_at)
+          VALUES (?, NULL, ?, ?, 'Sale', ?, ?, ?)
+        `)
+        .run(makeId('sh-sale'), label, saleId, total, hhmm, now.getTime());
 
-      markInitialized(db);
-    });
+      markInitialized(database);
+      database.exec('COMMIT');
+    } catch (err) {
+      try {
+        database.exec('ROLLBACK');
+      } catch {
+        // SQLite may already have rolled back
+      }
+      throw err;
+    }
 
     return {
+      ok: true,
       sale: listSales(1)[0] || null,
       state: getAllState(),
     };
@@ -844,9 +1167,8 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
         const lot = String(raw?.lot || '').trim();
         const expiryDate = String(raw?.expiry ?? raw?.expiryDate ?? '').trim();
         const serial = String(raw?.serial || '').trim();
-        const stockVal = toFiniteNumber(
-          typeof raw?.stock === 'string' ? raw.stock.replace(',', '.').trim() : raw?.stock,
-          0
+        const stockVal = clampStockInt(
+          typeof raw?.stock === 'string' ? raw.stock.replace(',', '.').trim() : raw?.stock
         );
         const notes = String(raw?.notes || '').trim();
 
@@ -921,7 +1243,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
           newCount++;
         }
 
-        if (lot || expiryDate) {
+        if ((lot || expiryDate) && stockVal > 0) {
           const existingBatch = lot
             ? findBatchByLotStmt.get(targetProduct.id, lot)
             : findBatchEmptyLotStmt.get(targetProduct.id, expiryDate);
@@ -929,6 +1251,9 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
             insertBatchStmt.run(makeId('b-imp'), targetProduct.id, lot, expiryDate, serial, stockVal);
           }
         }
+        const syncedStock = syncProductStockInternal(targetProduct.id, targetProduct.stock);
+        targetProduct = { ...targetProduct, stock: syncedStock };
+        indexProduct(targetProduct);
       }
 
       setSettingRaw(db, RESERVED_IS_DEMO, false);
@@ -947,7 +1272,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
   function getAllState() {
     return {
       products: listProducts(),
-      batches: listBatches(),
+      batches: listActiveBatches(),
       providerMappings: listProviderMappings(),
       scanHistory: listScanHistory(),
       sales: listSales(),
