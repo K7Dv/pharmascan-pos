@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { parseScannedCode } from './App.jsx';
+import { isGroupSeparatorKeyEvent } from './utils/scanner.js';
 
 describe('parseScannedCode', () => {
   describe('GS1 DataMatrix', () => {
@@ -181,6 +182,67 @@ describe('parseScannedCode', () => {
         format: 'Code 128',
         lookupCode: '123456',
       });
+    });
+  });
+
+  describe('extended GS1 AIs and truncation safety', () => {
+    it('parses unparenthesized GS1 with AI 11, AI 17, AI 10, GS, and AI 21 cleanly', () => {
+      const result = parseScannedCode('0103400930000124112601151727093010LOT-99A\x1D21SN778899');
+      expect(result.format).toBe('GS1 DataMatrix');
+      expect(result.gtin).toBe('03400930000124');
+      expect(result.expiry).toBe('2027-09-30');
+      expect(result.lot).toBe('LOT-99A');
+      expect(result.serial).toBe('SN778899');
+    });
+
+    it('skips variable-length AI 711 national code followed by GS, 17, 10, GS, 21', () => {
+      const result = parseScannedCode('01034009300002307113400930000230\x1D1728020010DLP-28B\x1D21SER001');
+      expect(result.format).toBe('GS1 DataMatrix');
+      expect(result.gtin).toBe('03400930000230');
+      expect(result.expiry).toBe('2028-02-29');
+      expect(result.lot).toBe('DLP-28B');
+      expect(result.serial).toBe('SER001');
+    });
+
+    it('uses AI 15 best-before as fallback when AI 17 is absent and prioritizes AI 17 when present', () => {
+      // Unparenthesized: AI 15 only
+      expect(parseScannedCode('01034009300001241527061510BB-ONLY').expiry).toBe('2027-06-15');
+      // Unparenthesized: AI 15 before AI 17 -> AI 17 wins
+      expect(parseScannedCode('0103400930000124152706151727123110BOTH-A').expiry).toBe('2027-12-31');
+      // Unparenthesized: AI 17 before AI 15 -> AI 17 wins
+      expect(parseScannedCode('0103400930000124172712311527061510BOTH-B').expiry).toBe('2027-12-31');
+      // Parenthesized: AI 15 only vs AI 15 + AI 17
+      expect(parseScannedCode('(01)03400930000124(15)270615(10)P-BB').expiry).toBe('2027-06-15');
+      expect(parseScannedCode('(01)03400930000124(15)270615(17)271231(10)P-BOTH').expiry).toBe('2027-12-31');
+    });
+
+    it('breaks safely on truncated fixed-length AIs without throwing or looping', () => {
+      expect(parseScannedCode('010340093000012417270')).toMatchObject({
+        format: 'GS1 DataMatrix',
+        gtin: '03400930000124',
+        expiry: '',
+        lot: '',
+        serial: '',
+      });
+      expect(parseScannedCode('01034009300001241126')).toMatchObject({
+        format: 'GS1 DataMatrix',
+        gtin: '03400930000124',
+        expiry: '',
+      });
+    });
+  });
+
+  describe('isGroupSeparatorKeyEvent', () => {
+    it('detects USB HID GS key events accurately and rejects normal shortcuts', () => {
+      expect(isGroupSeparatorKeyEvent({ ctrlKey: true, key: ']' })).toBe(true);
+      expect(isGroupSeparatorKeyEvent({ ctrlKey: true, code: 'BracketRight', key: 'Unidentified' })).toBe(true);
+      expect(isGroupSeparatorKeyEvent({ key: '\x1d' })).toBe(true);
+      expect(isGroupSeparatorKeyEvent({ key: 'GroupSeparator' })).toBe(true);
+
+      expect(isGroupSeparatorKeyEvent({ ctrlKey: true, key: 'c' })).toBe(false);
+      expect(isGroupSeparatorKeyEvent({ ctrlKey: false, key: ']' })).toBe(false);
+      expect(isGroupSeparatorKeyEvent({ ctrlKey: true, altKey: true, key: ']' })).toBe(false);
+      expect(isGroupSeparatorKeyEvent({ ctrlKey: true, metaKey: true, key: ']' })).toBe(false);
     });
   });
 });

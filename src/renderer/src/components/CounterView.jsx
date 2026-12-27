@@ -1,0 +1,539 @@
+import React from 'react';
+import {
+    AlertTriangle,
+    Box,
+    Calendar,
+    Clock,
+    Edit3,
+    Layers,
+    Package,
+    Plus,
+    ScanBarcode,
+    Search,
+    ShoppingBag,
+    X,
+} from 'lucide-react';
+import { parseScannedCode } from '../utils/scanner.js';
+import {
+    formatPrice,
+    getExpiryStatus,
+    getFinalPrice,
+    getFormatBadgeStyle,
+    getTagStyle,
+    hasCustomOverride,
+} from '../utils/helpers.js';
+
+export default function CounterView({
+    t,
+    isRtl,
+    settings,
+    simDockOpen,
+    searchInputRef,
+    manualQuery,
+    setManualQuery,
+    showDropdown,
+    setShowDropdown,
+    setInputFocused,
+    manualMatches,
+    handleScan,
+    activeProduct,
+    activeBatches,
+    activeAvailableStock,
+    lastParsedScan,
+    inlineTagInput,
+    setInlineTagInput,
+    showInlineTag,
+    setShowInlineTag,
+    addInlineTag,
+    removeInlineTag,
+    adjustProductStock,
+    adjustBatchQty,
+    autoAddToBasket,
+    addToBasket,
+    setEditModalProduct,
+    setAddBatchProduct,
+    onClearActive,
+    onSelectHistoryItem,
+    stats,
+    scanHistory,
+}) {
+    const visibleHistory = scanHistory.slice(0, 6);
+
+    return (
+        <div className="space-y-5 min-w-0">
+            {/* Sleek Collapsible Simulate Scan Dock */}
+            {simDockOpen && (
+                <div className="bg-white border border-[#E2E8F0] rounded-xl px-3.5 py-2.5 shadow-xs flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-1">Test:</span>
+                    <button
+                        onClick={() => handleScan('(01)03400930000124(17)270930(10)AUG-26A(21)SN884210')}
+                        className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-white hover:bg-[#ECFDF5] text-[#475569] hover:text-[#059669] border border-[#E2E8F0] hover:border-[#A7F3D0] transition-colors"
+                    >
+                        {t.simGs1Known}
+                    </button>
+                    <button
+                        onClick={() => handleScan('(01)03400930000230(17)270125(10)DLP-25C(21)SN204912')}
+                        className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-white hover:bg-[#ECFDF5] text-[#475569] hover:text-[#059669] border border-[#E2E8F0] hover:border-[#A7F3D0] transition-colors"
+                    >
+                        {t.simGs1NearExp}
+                    </button>
+                    <button
+                        onClick={() => handleScan('6130005559991')}
+                        className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-white hover:bg-[#ECFDF5] text-[#475569] hover:text-[#059669] border border-[#E2E8F0] hover:border-[#A7F3D0] transition-colors"
+                    >
+                        {t.simUnknown}
+                    </button>
+                    <button
+                        onClick={() => handleScan('3401395376706')}
+                        className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-white hover:bg-[#ECFDF5] text-[#475569] hover:text-[#059669] border border-[#E2E8F0] hover:border-[#A7F3D0] transition-colors"
+                    >
+                        {t.simEanPara}
+                    </button>
+                    <button
+                        onClick={() =>
+                            handleScan(
+                                JSON.stringify({
+                                    code: 'QR-DERMA-77',
+                                    name: 'Cicaplast Levres 7.5ml',
+                                    price: 890,
+                                    tags: ['Parapharmacy', 'Skincare'],
+                                    brand: 'La Roche-Posay · Repair Balm',
+                                    stock: 12,
+                                })
+                            )
+                        }
+                        className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-white hover:bg-[#ECFDF5] text-[#475569] hover:text-[#059669] border border-[#E2E8F0] hover:border-[#A7F3D0] transition-colors"
+                    >
+                        {t.simJsonQr}
+                    </button>
+                </div>
+            )}
+
+            {/* Unified Command / Scan Bar */}
+            <div className="relative">
+                <form
+                    onSubmit={(e) => {
+                        e.preventDefault();
+                        if (manualQuery.trim()) handleScan(manualQuery.trim());
+                    }}
+                    className="relative flex items-center"
+                >
+                    <Search className={`w-5 h-5 text-slate-400 absolute ${isRtl ? 'right-4' : 'left-4'} pointer-events-none`} />
+                    <input
+                        ref={searchInputRef}
+                        type="text"
+                        value={manualQuery}
+                        onFocus={() => {
+                            setInputFocused(true);
+                            setShowDropdown(true);
+                        }}
+                        onBlur={() => {
+                            setInputFocused(false);
+                            setTimeout(() => setShowDropdown(false), 180);
+                        }}
+                        onChange={(e) => {
+                            setManualQuery(e.target.value);
+                            setShowDropdown(true);
+                        }}
+                        placeholder={t.searchPlaceholder}
+                        className={`w-full h-13 bg-white border border-[#E2E8F0] rounded-2xl ${
+                            isRtl ? 'pr-12 pl-28' : 'pl-12 pr-28'
+                        } text-sm font-medium text-[#0F172A] placeholder:text-slate-400 shadow-xs focus:outline-none focus:ring-2 focus:ring-[#059669]/25 focus:border-[#059669] transition-all`}
+                    />
+                    <button
+                        type="submit"
+                        className={`absolute ${
+                            isRtl ? 'left-2' : 'right-2'
+                        } px-4 py-2 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-xs font-semibold shadow-xs transition-colors`}
+                    >
+                        Scan
+                    </button>
+                </form>
+
+                {/* Live Autocomplete Dropdown */}
+                {showDropdown && manualMatches.length > 0 && (
+                    <div className="absolute top-15 inset-x-0 bg-white border border-[#E2E8F0] rounded-2xl shadow-xl shadow-slate-900/10 z-30 divide-y divide-slate-100 overflow-hidden">
+                        {manualMatches.map((m) => (
+                            <button
+                                key={m.id}
+                                type="button"
+                                onMouseDown={() => handleScan(m.code)}
+                                className="w-full px-4 py-3 flex items-center justify-between hover:bg-slate-50 text-left transition-colors"
+                            >
+                                <div className="min-w-0 pr-3">
+                                    <div className="font-semibold text-sm text-[#0F172A] truncate">{m.name}</div>
+                                    <div className="text-xs text-slate-500 font-mono mt-0.5 truncate">
+                                        {m.code} · {m.brand}
+                                    </div>
+                                </div>
+                                <div className="font-bold text-sm tabular-nums text-[#059669] shrink-0">
+                                    {formatPrice(getFinalPrice(m), settings.currency)}
+                                </div>
+                            </button>
+                        ))}
+                    </div>
+                )}
+            </div>
+
+            {/* HERO PRODUCT CARD OR ELEGANT IDLE STATE */}
+            {activeProduct ? (
+                <div className="bg-white border border-[#E2E8F0] rounded-2xl shadow-sm overflow-hidden">
+                    <div className="grid grid-cols-1 lg:grid-cols-12">
+                        {/* Left / Main Clinical Info (8 cols) */}
+                        <div className="lg:col-span-8 p-6 lg:p-7 space-y-6 lg:border-r border-[#E2E8F0]">
+                            {/* Header Badges & Name */}
+                            <div className="space-y-2.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <span className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold border ${getFormatBadgeStyle(lastParsedScan?.format || activeProduct.format)}`}>
+                                        {lastParsedScan?.format || activeProduct.format}
+                                    </span>
+                                    <span className="px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+                                        {activeProduct.code}
+                                    </span>
+                                    {activeAvailableStock === 0 ? (
+                                        <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA]">
+                                            {t.outOfStockBadge}
+                                        </span>
+                                    ) : activeAvailableStock <= 5 ? (
+                                        <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-white text-[#DC2626] border border-[#DC2626]">
+                                            {t.lowStock}
+                                        </span>
+                                    ) : null}
+                                </div>
+
+                                <div>
+                                    <h2 className="text-2xl lg:text-[28px] font-extrabold text-[#0F172A] tracking-tight leading-tight">
+                                        {activeProduct.name}
+                                    </h2>
+                                    {activeProduct.brand && (
+                                        <p className="text-sm font-medium text-[#475569] mt-1">{activeProduct.brand}</p>
+                                    )}
+                                </div>
+
+                                {/* Interactive Tag Chips */}
+                                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                    {(activeProduct.tags || []).map((tag) => (
+                                        <span
+                                            key={tag}
+                                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold border ${getTagStyle(tag)}`}
+                                        >
+                                            {tag}
+                                            <button onClick={() => removeInlineTag(activeProduct.id, tag)} className="opacity-50 hover:opacity-100">
+                                                <X className="w-3 h-3" />
+                                            </button>
+                                        </span>
+                                    ))}
+                                    {showInlineTag ? (
+                                        <form
+                                            onSubmit={(e) => {
+                                                e.preventDefault();
+                                                addInlineTag(activeProduct.id, inlineTagInput);
+                                            }}
+                                            className="inline-flex"
+                                        >
+                                            <input
+                                                type="text"
+                                                autoFocus
+                                                value={inlineTagInput}
+                                                onChange={(e) => setInlineTagInput(e.target.value)}
+                                                onBlur={() => setShowInlineTag(false)}
+                                                placeholder="Tag name..."
+                                                className="px-2.5 py-0.5 text-xs border border-[#059669] rounded-full w-28 focus:outline-none"
+                                            />
+                                        </form>
+                                    ) : (
+                                        <button
+                                            onClick={() => setShowInlineTag(true)}
+                                            className="px-2.5 py-1 rounded-full text-xs font-semibold border border-dashed border-slate-300 text-slate-500 hover:border-[#059669] hover:text-[#059669] transition-colors"
+                                        >
+                                            {t.addTag}
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
+
+                            {/* Scanned GS1 Live Telemetry Strip */}
+                            {lastParsedScan && (lastParsedScan.lot || lastParsedScan.expiry || lastParsedScan.serial) && (
+                                <div className="rounded-xl bg-[#F1F5F9] border border-[#E2E8F0] px-4 py-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
+                                    <span className="font-bold text-[#059669] uppercase tracking-wider flex items-center gap-1.5">
+                                        <Layers className="w-3.5 h-3.5" /> {t.scannedBatch}
+                                    </span>
+                                    {lastParsedScan.lot && (
+                                        <span className="font-mono text-slate-700">
+                                            <span className="text-slate-400 font-sans">{t.lot}:</span> <strong>{lastParsedScan.lot}</strong>
+                                        </span>
+                                    )}
+                                    {lastParsedScan.expiry && (
+                                        <span className="inline-flex items-center gap-1.5 font-mono text-slate-700">
+                                            <span className="text-slate-400 font-sans">{t.expiry}:</span> <strong>{lastParsedScan.expiry}</strong>
+                                            {(() => {
+                                                const info = getExpiryStatus(lastParsedScan.expiry, settings.nearExpiryDays);
+                                                if (info.status === 'expired') {
+                                                    return <span className="px-1.5 py-0.5 rounded bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] font-sans font-bold">{t.expired}</span>;
+                                                }
+                                                if (info.status === 'near') {
+                                                    return <span className="px-1.5 py-0.5 rounded bg-white text-[#DC2626] border border-[#DC2626] font-sans font-bold">{info.days}{t.daysLeft}</span>;
+                                                }
+                                                return <span className="px-1.5 py-0.5 rounded bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0] font-sans font-bold">{t.valid}</span>;
+                                            })()}
+                                        </span>
+                                    )}
+                                    {lastParsedScan.serial && (
+                                        <span className="font-mono text-slate-600">
+                                            <span className="text-slate-400 font-sans">{t.serial}:</span> {lastParsedScan.serial}
+                                        </span>
+                                    )}
+                                </div>
+                            )}
+
+                            {/* FEFO Batch List with -1 / +1 */}
+                            <div className="space-y-2.5">
+                                <div className="flex items-center justify-between">
+                                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">{t.batchesFefo}</h3>
+                                    <div className="flex items-center gap-2 text-xs">
+                                        <span className="text-slate-500">{t.stock}:</span>
+                                        {activeBatches.length > 0 ? (
+                                            <span className="px-2.5 py-0.5 font-bold tabular-nums rounded-lg bg-[#F1F5F9] border border-[#E2E8F0] text-[#0F172A]">
+                                                {activeAvailableStock}
+                                            </span>
+                                        ) : (
+                                            <div className="inline-flex items-center border border-[#E2E8F0] rounded-lg bg-slate-50">
+                                                <button onClick={() => adjustProductStock(activeProduct.id, -1)} className="px-2 py-0.5 font-bold text-slate-600 hover:bg-slate-200/70 rounded-l-lg">−</button>
+                                                <span className={`px-2.5 py-0.5 font-bold tabular-nums border-x border-[#E2E8F0] ${activeAvailableStock === 0 ? 'bg-[#FEF2F2] text-[#DC2626]' : 'bg-white text-[#0F172A]'}`}>{activeAvailableStock}</span>
+                                                <button onClick={() => adjustProductStock(activeProduct.id, 1)} className="px-2 py-0.5 font-bold text-slate-600 hover:bg-slate-200/70 rounded-r-lg">+</button>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+
+                                {activeAvailableStock === 0 ? (
+                                    <div className="px-3.5 py-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs font-bold text-[#DC2626]">
+                                        {t.outOfStockBadge}
+                                    </div>
+                                ) : activeBatches.length > 0 ? (
+                                    <div className="space-y-2">
+                                        {activeBatches.map((b) => {
+                                            const exp = getExpiryStatus(b.expiry, settings.nearExpiryDays);
+                                            return (
+                                                <div key={b.id} className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-slate-50/80 border border-[#E2E8F0] text-xs">
+                                                    <div className="flex items-center gap-3 min-w-0">
+                                                        <span className="font-mono font-bold text-[#0F172A] bg-white px-2 py-0.5 rounded border border-slate-200">
+                                                            {b.lot || 'NO-LOT'}
+                                                        </span>
+                                                        <span className="font-mono text-slate-600">{b.expiry || '—'}</span>
+                                                        {exp.status === 'expired' && (
+                                                            <span className="px-2 py-0.5 rounded-full bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] font-bold text-[11px]">
+                                                                {t.expired}
+                                                            </span>
+                                                        )}
+                                                        {exp.status === 'near' && (
+                                                            <span className="px-2 py-0.5 rounded-full bg-white text-[#DC2626] border border-[#DC2626] font-bold text-[11px]">
+                                                                {exp.days} {t.daysLeft}
+                                                            </span>
+                                                        )}
+                                                        {exp.status === 'valid' && (
+                                                            <span className="px-2 py-0.5 rounded-full bg-[#ECFDF5] text-[#059669] font-semibold text-[11px] border border-[#A7F3D0]">
+                                                                {exp.days} {t.daysLeft}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <div className="inline-flex items-center border border-[#E2E8F0] rounded-lg bg-white shrink-0">
+                                                        <button onClick={() => adjustBatchQty(b.id, -1)} className="px-2 py-0.5 font-bold text-slate-600 hover:bg-slate-100 rounded-l-lg">−</button>
+                                                        <span className="px-2.5 py-0.5 font-bold tabular-nums border-x border-[#E2E8F0]">{b.qty}</span>
+                                                        <button onClick={() => adjustBatchQty(b.id, 1)} className="px-2 py-0.5 font-bold text-slate-600 hover:bg-slate-100 rounded-r-lg">+</button>
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                ) : (
+                                    <div className="text-xs text-slate-400 italic px-3.5 py-3 rounded-xl bg-slate-50/70 border border-dashed border-[#E2E8F0]">
+                                        No batch records stored yet.
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Notes */}
+                            <div className="space-y-1.5">
+                                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">{t.notes}</h3>
+                                <p className="text-sm text-[#475569] bg-slate-50/70 border border-[#E2E8F0] rounded-xl px-4 py-3 leading-relaxed">
+                                    {activeProduct.notes || <span className="text-slate-400 italic">{t.noNotes}</span>}
+                                </p>
+                            </div>
+                        </div>
+
+                        {/* Right Spotlight Column (4 cols) */}
+                        <div className="lg:col-span-4 p-6 lg:p-7 bg-slate-50/60 flex flex-col justify-between gap-6">
+                            {/* Giant Selling Price Card */}
+                            <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 shadow-xs space-y-3">
+                                <div className="flex items-center justify-between">
+                                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                                        {t.sellingPrice}
+                                    </span>
+                                    {hasCustomOverride(activeProduct) ? (
+                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0]">
+                                            {t.customOverride}
+                                        </span>
+                                    ) : (
+                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#F1F5F9] text-[#475569] border border-[#E2E8F0]">
+                                            {activeProduct.source === 'manual' ? t.manualEntry : t.providerDefault}
+                                        </span>
+                                    )}
+                                </div>
+
+                                <div className="text-4xl xl:text-[44px] font-black tabular-nums tracking-tight text-[#0F172A] leading-none py-1">
+                                    {formatPrice(getFinalPrice(activeProduct), settings.currency)}
+                                </div>
+
+                                {hasCustomOverride(activeProduct) && (
+                                    <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
+                                        <span className="text-slate-400">{t.providerBase}</span>
+                                        <span className="line-through font-semibold tabular-nums text-slate-400">
+                                            {formatPrice(activeProduct.providerPrice, settings.currency)}
+                                        </span>
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Quick Action Stack */}
+                            <div className="space-y-2.5">
+                                <button
+                                    disabled={activeAvailableStock <= 0}
+                                    onClick={() => addToBasket(activeProduct)}
+                                    className={`w-full py-2.5 px-4 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors ${
+                                        activeAvailableStock <= 0
+                                            ? 'bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] cursor-not-allowed'
+                                            : autoAddToBasket
+                                              ? 'bg-white hover:bg-[#F1F5F9] border border-[#E2E8F0] text-[#0F172A]'
+                                              : 'bg-[#059669] hover:bg-[#047857] text-white shadow-xs'
+                                    }`}
+                                >
+                                    {activeAvailableStock <= 0 ? (
+                                        <>
+                                            <AlertTriangle className="w-4 h-4 text-[#DC2626]" /> {t.outOfStock}
+                                        </>
+                                    ) : (
+                                        <>
+                                            <ShoppingBag className={`w-4 h-4 ${autoAddToBasket ? 'text-[#059669]' : 'text-white'}`} /> {t.addToBasket}
+                                        </>
+                                    )}
+                                </button>
+                                <button
+                                    onClick={() => setEditModalProduct(activeProduct)}
+                                    className={`w-full py-2.5 px-4 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors ${
+                                        autoAddToBasket
+                                            ? 'bg-[#059669] hover:bg-[#047857] text-white shadow-xs'
+                                            : 'bg-white hover:bg-[#F1F5F9] border border-[#E2E8F0] text-[#0F172A]'
+                                    }`}
+                                >
+                                    <Edit3 className="w-4 h-4" /> {t.editProduct}
+                                </button>
+                                <button
+                                    onClick={() => setAddBatchProduct(activeProduct)}
+                                    className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-50 border border-[#E2E8F0] text-[#0F172A] text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+                                >
+                                    <Plus className="w-4 h-4 text-[#059669]" /> {t.addBatchBtn}
+                                </button>
+                                <button
+                                    onClick={onClearActive}
+                                    className="w-full py-2 px-4 rounded-xl text-slate-500 hover:text-slate-800 hover:bg-slate-200/50 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                                >
+                                    <X className="w-3.5 h-3.5" /> {t.clearNext}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            ) : (
+                /* Elegant Counter-Ready Empty State + KPI Strip */
+                <div className="space-y-5">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        <div className="bg-white border border-[#E2E8F0] rounded-2xl p-4 shadow-xs flex items-center justify-between">
+                            <div>
+                                <div className="text-xs font-semibold text-slate-500">{t.totalProducts}</div>
+                                <div className="text-2xl font-extrabold tabular-nums text-[#0F172A] mt-1">{stats.total}</div>
+                            </div>
+                            <div className="w-10 h-10 rounded-xl bg-[#ECFDF5] text-[#059669] flex items-center justify-center">
+                                <Package className="w-5 h-5" />
+                            </div>
+                        </div>
+                        <div className="bg-white border border-[#E2E8F0] rounded-2xl p-4 shadow-xs flex items-center justify-between">
+                            <div>
+                                <div className="text-xs font-semibold text-slate-500">{t.lowStockKpi}</div>
+                                <div className="text-2xl font-extrabold tabular-nums text-[#DC2626] mt-1">{stats.lowStock}</div>
+                            </div>
+                            <div className="w-10 h-10 rounded-xl bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] flex items-center justify-center">
+                                <Box className="w-5 h-5" />
+                            </div>
+                        </div>
+                        <div className="bg-white border border-[#E2E8F0] rounded-2xl p-4 shadow-xs flex items-center justify-between">
+                            <div>
+                                <div className="text-xs font-semibold text-slate-500">{t.expiringSoon}</div>
+                                <div className="text-2xl font-extrabold tabular-nums text-[#DC2626] mt-1">{stats.expiringSoon + stats.expiredCount}</div>
+                            </div>
+                            <div className="w-10 h-10 rounded-xl bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] flex items-center justify-center">
+                                <Calendar className="w-5 h-5" />
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="bg-white border border-[#E2E8F0] rounded-2xl p-10 text-center shadow-xs">
+                        <div className="w-14 h-14 rounded-2xl bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0] flex items-center justify-center mx-auto mb-4">
+                            <ScanBarcode className="w-7 h-7" />
+                        </div>
+                        <h2 className="text-lg font-bold text-[#0F172A]">{t.emptyScanTitle}</h2>
+                        <p className="text-sm text-[#475569] max-w-md mx-auto mt-1.5 leading-relaxed">{t.emptyScanDesc}</p>
+                    </div>
+                </div>
+            )}
+
+            {/* Recent Scans Strip (up to 6 most recent entries) */}
+            <div className="bg-white border border-[#E2E8F0] rounded-2xl p-4 shadow-xs">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-3 flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5" /> {t.recentScans}
+                </div>
+                {visibleHistory.length > 0 ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                        {visibleHistory.map((h) => {
+                            const isSale = h.format === 'Sale' || !h.productId;
+                            return isSale ? (
+                                <div
+                                    key={h.id}
+                                    className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] text-left"
+                                >
+                                    <div className="min-w-0 pr-2">
+                                        <div className="text-xs font-bold text-[#0F172A] truncate">{h.name}</div>
+                                        <div className="text-[11px] text-[#059669] font-mono mt-0.5">
+                                            {h.format} · {h.timestamp}
+                                        </div>
+                                    </div>
+                                    <div className="text-xs font-extrabold tabular-nums text-[#059669] shrink-0">
+                                        {formatPrice(h.price, settings.currency)}
+                                    </div>
+                                </div>
+                            ) : (
+                                <button
+                                    key={h.id}
+                                    onClick={() => onSelectHistoryItem(h.productId, parseScannedCode(h.code))}
+                                    className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#F8FAFC] hover:bg-[#ECFDF5] border border-[#E2E8F0] hover:border-[#A7F3D0] text-left transition-all"
+                                >
+                                    <div className="min-w-0 pr-2">
+                                        <div className="text-xs font-bold text-[#0F172A] truncate">{h.name}</div>
+                                        <div className="text-[11px] text-[#475569] font-mono mt-0.5">
+                                            {h.format} · {h.timestamp}
+                                        </div>
+                                    </div>
+                                    <div className="text-xs font-extrabold tabular-nums text-[#059669] shrink-0">
+                                        {formatPrice(h.price, settings.currency)}
+                                    </div>
+                                </button>
+                            );
+                        })}
+                    </div>
+                ) : (
+                    <p className="text-xs text-[#94A3B8] italic">{t.noRecentScans}</p>
+                )}
+            </div>
+        </div>
+    );
+}
