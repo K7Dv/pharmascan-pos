@@ -2,17 +2,17 @@
 // PURE HELPERS (Expiry, Formatting, CSV, Badges, FEFO Stock, Downloads)
 // ============================================================================
 
-export function getDaysUntil(dateStr) {
+export function getDaysUntil(dateStr, nowDate = new Date()) {
     if (!dateStr) return null;
     const target = new Date(`${dateStr}T00:00:00`);
     if (Number.isNaN(target.getTime())) return null;
-    const today = new Date();
+    const today = new Date(nowDate.getTime());
     today.setHours(0, 0, 0, 0);
     return Math.round((target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
 }
 
-export function getExpiryStatus(dateStr, thresholdDays = 90) {
-    const days = getDaysUntil(dateStr);
+export function getExpiryStatus(dateStr, thresholdDays = 90, nowDate = new Date()) {
+    const days = getDaysUntil(dateStr, nowDate);
     if (days === null) return { status: 'none', days: null };
     if (days < 0) return { status: 'expired', days };
     if (days <= thresholdDays) return { status: 'near', days };
@@ -113,6 +113,92 @@ export function getAvailableStock(product, allBatches) {
         return active.reduce((sum, b) => sum + Number(b.qty || 0), 0);
     }
     return Math.max(0, Math.floor(Number(product.stock) || 0));
+}
+
+export function doesScanMatchProduct(parsedScan, product) {
+    if (!parsedScan || !product) return false;
+    const scanCodes = [parsedScan.lookupCode, parsedScan.gtin, ...(parsedScan.altCodes || [])]
+        .filter(Boolean)
+        .map((c) => String(c).toLowerCase());
+    if (scanCodes.length === 0) return false;
+    const prodCodes = [product.code, ...(product.altCodes || [])]
+        .filter(Boolean)
+        .map((c) => String(c).toLowerCase());
+    return scanCodes.some((c) => prodCodes.includes(c));
+}
+
+export function isScannedBoxExpired(parsedScan, nowDate = new Date()) {
+    const expiry = String(parsedScan?.expiry || '').trim();
+    if (!expiry) return false;
+    return getExpiryStatus(expiry, 90, nowDate).status === 'expired';
+}
+
+export function isProductAllExpired(productId, allBatches, nowDate = new Date()) {
+    const active = getActiveProductBatches(productId, allBatches);
+    if (active.length === 0) return false;
+    return active.every((b) => Boolean(String(b.expiry || '').trim()) && getExpiryStatus(b.expiry, 90, nowDate).status === 'expired');
+}
+
+export function isScannedBatchNew(productId, parsedScan, allBatches) {
+    if (!productId || !parsedScan) return false;
+    const lot = String(parsedScan.lot || '').trim();
+    const expiry = String(parsedScan.expiry || '').trim();
+    if (!lot && !expiry) return false;
+    const active = getActiveProductBatches(productId, allBatches);
+    if (lot) {
+        const lowerLot = lot.toLowerCase();
+        return !active.some((b) => String(b.lot || '').trim().toLowerCase() === lowerLot);
+    }
+    return !active.some((b) => String(b.lot || '').trim() === '' && String(b.expiry || '').trim() === expiry);
+}
+
+export function reconcileBasketWithState(basket, products, batches, nowDate = new Date()) {
+    if (!Array.isArray(basket) || basket.length === 0) {
+        return { nextBasket: basket, changed: false, removedNames: [], adjustedNames: [] };
+    }
+    let changed = false;
+    const removedNames = [];
+    const adjustedNames = [];
+    const nextBasket = [];
+
+    for (const item of basket) {
+        const liveProduct = products.find((p) => p.id === item.productId);
+        if (!liveProduct) {
+            changed = true;
+            removedNames.push(item.name);
+            continue;
+        }
+        const available = getAvailableStock(liveProduct, batches);
+        const allExpired = isProductAllExpired(liveProduct.id, batches, nowDate);
+        if (available <= 0 || allExpired) {
+            changed = true;
+            removedNames.push(liveProduct.name);
+            continue;
+        }
+        const nextQty = Math.min(Number(item.qty || 0), available);
+        const nextUnitPrice = getFinalPrice(liveProduct);
+        const nextName = liveProduct.name;
+        const nextCode = liveProduct.code;
+        if (nextQty !== item.qty) {
+            changed = true;
+            adjustedNames.push(liveProduct.name);
+        }
+        if (nextUnitPrice !== item.unitPrice || nextName !== item.name || nextCode !== item.code) {
+            changed = true;
+        }
+        nextBasket.push({
+            ...item,
+            code: nextCode,
+            name: nextName,
+            unitPrice: nextUnitPrice,
+            qty: nextQty,
+        });
+    }
+
+    if (!changed) {
+        return { nextBasket: basket, changed: false, removedNames: [], adjustedNames: [] };
+    }
+    return { nextBasket, changed, removedNames, adjustedNames };
 }
 
 export function downloadFile(content, filename, mime) {

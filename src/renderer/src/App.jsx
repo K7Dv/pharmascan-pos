@@ -28,7 +28,10 @@ import {
     getExpiryStatus,
     getFinalPrice,
     hasCustomOverride,
+    isProductAllExpired,
+    isScannedBoxExpired,
     parseCsvRobust,
+    reconcileBasketWithState,
 } from './utils/helpers.js';
 import { StorageAdapter, getPharmaApi } from './services/storage.js';
 import {
@@ -83,7 +86,7 @@ export default function App() {
     // Modals
     const [quickAddModal, setQuickAddModal] = useState(null);
     const [editModalProduct, setEditModalProduct] = useState(null);
-    const [addBatchProduct, setAddBatchProduct] = useState(null);
+    const [addBatchModal, setAddBatchModal] = useState(null);
     const [confirmDialog, setConfirmDialog] = useState(null);
     const [toast, setToast] = useState(null);
 
@@ -219,9 +222,16 @@ export default function App() {
     );
 
     const addToBasket = useCallback(
-        (product) => {
+        (product, options = {}) => {
             if (!product) return false;
             const liveProduct = products.find((p) => p.id === product.id) || product;
+            const blockedExpired =
+                Boolean(options.scannedExpired) || isProductAllExpired(liveProduct.id, batches);
+            if (blockedExpired) {
+                playAudioTone('expired', settings.audioEnabled);
+                showToast(t.expiredBlockedToast, 'error');
+                return false;
+            }
             const available = getAvailableStock(liveProduct, batches);
             if (available <= 0) {
                 playAudioTone('warn', settings.audioEnabled);
@@ -260,6 +270,7 @@ export default function App() {
             basket,
             settings.audioEnabled,
             showToast,
+            t.expiredBlockedToast,
             t.outOfStockCannotSell,
             t.stockLimitReached,
         ]
@@ -268,6 +279,11 @@ export default function App() {
     const updateBasketQty = useCallback(
         (productId, delta) => {
             if (delta > 0) {
+                if (isProductAllExpired(productId, batches)) {
+                    playAudioTone('expired', settings.audioEnabled);
+                    showToast(t.expiredBlockedToast, 'error');
+                    return;
+                }
                 const liveProduct = products.find((p) => p.id === productId);
                 const available = getAvailableStock(liveProduct, batches);
                 const current = basket.find((it) => it.productId === productId);
@@ -295,10 +311,24 @@ export default function App() {
             basket,
             settings.audioEnabled,
             showToast,
+            t.expiredBlockedToast,
             t.outOfStockCannotSell,
             t.stockLimitReached,
         ]
     );
+
+    // Live Counter Basket synchronization whenever inventory or batches change
+    useEffect(() => {
+        if (saleBusy || basket.length === 0) return;
+        const result = reconcileBasketWithState(basket, products, batches);
+        if (!result.changed) return;
+        setBasket(result.nextBasket);
+        if (result.nextBasket.length === 0) {
+            setCashGiven('');
+        }
+        const isWarning = result.removedNames.length > 0 || result.adjustedNames.length > 0;
+        showToast(t.basketUpdatedToast, isWarning ? 'error' : 'info');
+    }, [products, batches, basket, saleBusy, showToast, t.basketUpdatedToast]);
 
     const removeBasketItem = useCallback((productId) => {
         setBasket((prev) => prev.filter((it) => it.productId !== productId));
@@ -385,19 +415,19 @@ export default function App() {
                 const prodBatches = getActiveProductBatches(found.id, batches);
                 const expiryToCheck = parsed.expiry || (prodBatches[0] && prodBatches[0].expiry) || '';
                 const expInfo = getExpiryStatus(expiryToCheck, settings.nearExpiryDays);
-                if (autoAddToBasket) {
+                const scannedExpired = isScannedBoxExpired(parsed);
+                const allExpired = isProductAllExpired(found.id, batches);
+
+                if (scannedExpired || allExpired) {
+                    playAudioTone('expired', settings.audioEnabled);
+                    showToast(t.expiredBlockedToast, 'error');
+                } else if (autoAddToBasket) {
                     const added = addToBasket(found);
                     if (added) {
-                        playAudioTone(
-                            expInfo.status === 'expired' || expInfo.status === 'near' ? 'warn' : 'ok',
-                            settings.audioEnabled
-                        );
+                        playAudioTone(expInfo.status === 'near' ? 'warn' : 'ok', settings.audioEnabled);
                     }
                 } else {
-                    playAudioTone(
-                        expInfo.status === 'expired' || expInfo.status === 'near' ? 'warn' : 'ok',
-                        settings.audioEnabled
-                    );
+                    playAudioTone(expInfo.status === 'near' ? 'warn' : 'ok', settings.audioEnabled);
                 }
 
                 const entry = {
@@ -424,13 +454,22 @@ export default function App() {
                 setQuickAddModal({ parsed });
             }
         },
-        [findProductByParsed, batches, settings.nearExpiryDays, settings.audioEnabled, autoAddToBasket, addToBasket]
+        [
+            findProductByParsed,
+            batches,
+            settings.nearExpiryDays,
+            settings.audioEnabled,
+            autoAddToBasket,
+            addToBasket,
+            showToast,
+            t.expiredBlockedToast,
+        ]
     );
 
     // Global HID Scanner Listener + Keyboard Shortcuts
     const scanBufferRef = useRef('');
     const lastKeyTimeRef = useRef(0);
-    const anyModalOpen = Boolean(quickAddModal || editModalProduct || addBatchProduct || confirmDialog);
+    const anyModalOpen = Boolean(quickAddModal || editModalProduct || addBatchModal || confirmDialog);
     const scannerActive = activeView === 'scan' && !inputFocused && !anyModalOpen && !showInlineTag;
 
     useEffect(() => {
@@ -753,7 +792,7 @@ export default function App() {
                 return;
             }
             if (res.state) applyDatabaseState(res.state);
-            setAddBatchProduct(null);
+            setAddBatchModal(null);
             showToast(`Batch added to "${product.name}"`);
         } catch (err) {
             console.error('Add batch failed:', err);
@@ -984,6 +1023,8 @@ export default function App() {
                     if (res?.canceled) return;
                     if (res?.ok && res.state) {
                         applyDatabaseState(res.state);
+                        setBasket([]);
+                        setCashGiven('');
                         setActiveProductId(null);
                         setLastParsedScan(null);
                         showToast(`Restored from ${res.restoredFrom}`);
@@ -1006,6 +1047,8 @@ export default function App() {
                 return;
             }
             if (res.state) applyDatabaseState(res.state);
+            setBasket([]);
+            setCashGiven('');
             setActiveProductId(null);
             setLastParsedScan(null);
             showToast('Backup restored successfully');
@@ -1029,6 +1072,8 @@ export default function App() {
                         return;
                     }
                     if (res.state) applyDatabaseState(res.state);
+                    setBasket([]);
+                    setCashGiven('');
                     setActiveProductId(null);
                     setLastParsedScan(null);
                     showToast('Demo data restored');
@@ -1054,6 +1099,8 @@ export default function App() {
                         return;
                     }
                     if (res.state) applyDatabaseState(res.state);
+                    setBasket([]);
+                    setCashGiven('');
                     setActiveProductId(null);
                     setLastParsedScan(null);
                     showToast('All local data cleared', 'info');
@@ -1324,7 +1371,7 @@ export default function App() {
                                     autoAddToBasket={autoAddToBasket}
                                     addToBasket={addToBasket}
                                     setEditModalProduct={setEditModalProduct}
-                                    setAddBatchProduct={setAddBatchProduct}
+                                    setAddBatchModal={setAddBatchModal}
                                     onClearActive={() => {
                                         setActiveProductId(null);
                                         setLastParsedScan(null);
@@ -1469,11 +1516,12 @@ export default function App() {
                     onSave={saveEditedProduct}
                 />
             )}
-            {addBatchProduct && (
+            {addBatchModal && (
                 <AddBatchModal
-                    product={addBatchProduct}
+                    product={addBatchModal.product}
+                    initialBatch={addBatchModal.initialBatch}
                     t={t}
-                    onClose={() => setAddBatchProduct(null)}
+                    onClose={() => setAddBatchModal(null)}
                     onSave={saveSingleBatch}
                 />
             )}

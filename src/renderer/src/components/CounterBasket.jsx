@@ -1,6 +1,6 @@
 import React from 'react';
 import { CheckCircle2, ChevronDown, ChevronUp, ShoppingBag, Trash2, X } from 'lucide-react';
-import { formatPrice, getAvailableStock } from '../utils/helpers.js';
+import { formatPrice, getAvailableStock, isProductAllExpired } from '../utils/helpers.js';
 
 export default function CounterBasket({
     t,
@@ -75,7 +75,9 @@ export default function CounterBasket({
                                 {basket.map((item) => {
                                     const liveProd = products.find((p) => p.id === item.productId);
                                     const available = getAvailableStock(liveProd, batches);
+                                    const allExpired = isProductAllExpired(item.productId, batches);
                                     const atMax = item.qty >= available;
+                                    const plusDisabled = atMax || allExpired;
                                     return (
                                         <div key={item.productId} className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-2">
                                             <div className="flex items-start justify-between gap-2">
@@ -110,10 +112,10 @@ export default function CounterBasket({
                                                         {item.qty}
                                                     </span>
                                                     <button
-                                                        disabled={atMax}
+                                                        disabled={plusDisabled}
                                                         onClick={() => updateBasketQty(item.productId, 1)}
                                                         className={`px-2 py-0.5 text-xs font-bold rounded-e-lg transition-colors ${
-                                                            atMax
+                                                            plusDisabled
                                                                 ? 'text-[#94A3B8] cursor-not-allowed bg-[#F1F5F9]'
                                                                 : 'text-[#475569] hover:bg-[#F1F5F9]'
                                                         }`}

@@ -15,12 +15,16 @@ import {
 } from 'lucide-react';
 import { parseScannedCode } from '../utils/scanner.js';
 import {
+    doesScanMatchProduct,
     formatPrice,
     getExpiryStatus,
     getFinalPrice,
     getFormatBadgeStyle,
     getTagStyle,
     hasCustomOverride,
+    isProductAllExpired,
+    isScannedBatchNew,
+    isScannedBoxExpired,
 } from '../utils/helpers.js';
 
 export default function CounterView({
@@ -51,13 +55,25 @@ export default function CounterView({
     autoAddToBasket,
     addToBasket,
     setEditModalProduct,
-    setAddBatchProduct,
+    setAddBatchModal,
     onClearActive,
     onSelectHistoryItem,
     stats,
     scanHistory,
 }) {
     const visibleHistory = scanHistory.slice(0, 6);
+    const scanMatchesActive = doesScanMatchProduct(lastParsedScan, activeProduct);
+    const activeScannedExpired = scanMatchesActive && isScannedBoxExpired(lastParsedScan);
+    const activeAllExpired = activeProduct ? isProductAllExpired(activeProduct.id, activeBatches) : false;
+    const isBlockedExpired = activeScannedExpired || activeAllExpired;
+    const canQuickAddScannedBatch =
+        Boolean(activeProduct) &&
+        scanMatchesActive &&
+        !activeScannedExpired &&
+        isScannedBatchNew(activeProduct.id, lastParsedScan, activeBatches);
+    const scannedExpDays = activeScannedExpired
+        ? Math.abs(getExpiryStatus(lastParsedScan.expiry, settings.nearExpiryDays).days ?? 0)
+        : 0;
 
     return (
         <div className="space-y-5 min-w-0">
@@ -76,6 +92,12 @@ export default function CounterView({
                         className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-white hover:bg-[#ECFDF5] text-[#475569] hover:text-[#059669] border border-[#E2E8F0] hover:border-[#A7F3D0] transition-colors"
                     >
                         {t.simGs1NearExp}
+                    </button>
+                    <button
+                        onClick={() => handleScan('(01)06130001000452(17)261115(10)VD3-24A(21)SN001122')}
+                        className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-[#FEF2F2] hover:bg-[#DC2626] text-[#DC2626] hover:text-white border border-[#FECACA] transition-colors"
+                    >
+                        {t.simGs1Expired}
                     </button>
                     <button
                         onClick={() => handleScan('6130005559991')}
@@ -178,6 +200,28 @@ export default function CounterView({
             {/* HERO PRODUCT CARD OR ELEGANT IDLE STATE */}
             {activeProduct ? (
                 <div className="bg-white border border-[#E2E8F0] rounded-2xl shadow-sm overflow-hidden">
+                    {isBlockedExpired && (
+                        <div className="bg-[#DC2626] text-white px-6 py-3.5 flex items-center gap-3">
+                            <AlertTriangle className="w-5 h-5 shrink-0" />
+                            <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <span className="text-sm font-black tracking-wide">{t.expiredBannerTitle}</span>
+                                    {activeScannedExpired && lastParsedScan?.lot && (
+                                        <span className="px-2 py-0.5 rounded bg-[#B91C1C] font-mono text-[11px] font-bold">
+                                            {t.lot}: {lastParsedScan.lot}
+                                        </span>
+                                    )}
+                                </div>
+                                <p className="text-xs text-[#FEF2F2] mt-0.5">
+                                    {activeScannedExpired
+                                        ? t.expiredBannerScannedSub
+                                              .replace('{date}', lastParsedScan.expiry)
+                                              .replace('{days}', String(scannedExpDays))
+                                        : t.expiredBannerAllBatchesSub}
+                                </p>
+                            </div>
+                        </div>
+                    )}
                     <div className="grid grid-cols-1 lg:grid-cols-12">
                         {/* Left / Main Clinical Info (8 cols) */}
                         <div className="lg:col-span-8 p-6 lg:p-7 space-y-6 lg:border-r border-[#E2E8F0]">
@@ -253,7 +297,7 @@ export default function CounterView({
                             </div>
 
                             {/* Scanned GS1 Live Telemetry Strip */}
-                            {lastParsedScan && (lastParsedScan.lot || lastParsedScan.expiry || lastParsedScan.serial) && (
+                            {scanMatchesActive && (lastParsedScan.lot || lastParsedScan.expiry || lastParsedScan.serial) && (
                                 <div className="rounded-xl bg-[#F1F5F9] border border-[#E2E8F0] px-4 py-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
                                     <span className="font-bold text-[#059669] uppercase tracking-wider flex items-center gap-1.5">
                                         <Layers className="w-3.5 h-3.5" /> {t.scannedBatch}
@@ -282,6 +326,25 @@ export default function CounterView({
                                         <span className="font-mono text-slate-600">
                                             <span className="text-slate-400 font-sans">{t.serial}:</span> {lastParsedScan.serial}
                                         </span>
+                                    )}
+                                    {canQuickAddScannedBatch && (
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                setAddBatchModal({
+                                                    product: activeProduct,
+                                                    initialBatch: {
+                                                        lot: lastParsedScan.lot || '',
+                                                        expiry: lastParsedScan.expiry || '',
+                                                        serial: lastParsedScan.serial || '',
+                                                        qty: '1',
+                                                    },
+                                                })
+                                            }
+                                            className="ms-auto px-2.5 py-1 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[11px] font-bold transition-colors"
+                                        >
+                                            {t.addScannedBatch}
+                                        </button>
                                     )}
                                 </div>
                             )}
@@ -398,10 +461,10 @@ export default function CounterView({
                             {/* Quick Action Stack */}
                             <div className="space-y-2.5">
                                 <button
-                                    disabled={activeAvailableStock <= 0}
-                                    onClick={() => addToBasket(activeProduct)}
+                                    disabled={activeAvailableStock <= 0 || isBlockedExpired}
+                                    onClick={() => addToBasket(activeProduct, { scannedExpired: activeScannedExpired })}
                                     className={`w-full py-2.5 px-4 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors ${
-                                        activeAvailableStock <= 0
+                                        activeAvailableStock <= 0 || isBlockedExpired
                                             ? 'bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] cursor-not-allowed'
                                             : autoAddToBasket
                                               ? 'bg-white hover:bg-[#F1F5F9] border border-[#E2E8F0] text-[#0F172A]'
@@ -411,6 +474,10 @@ export default function CounterView({
                                     {activeAvailableStock <= 0 ? (
                                         <>
                                             <AlertTriangle className="w-4 h-4 text-[#DC2626]" /> {t.outOfStock}
+                                        </>
+                                    ) : isBlockedExpired ? (
+                                        <>
+                                            <AlertTriangle className="w-4 h-4 text-[#DC2626]" /> {t.expiredDoNotDispense}
                                         </>
                                     ) : (
                                         <>
@@ -429,7 +496,7 @@ export default function CounterView({
                                     <Edit3 className="w-4 h-4" /> {t.editProduct}
                                 </button>
                                 <button
-                                    onClick={() => setAddBatchProduct(activeProduct)}
+                                    onClick={() => setAddBatchModal({ product: activeProduct, initialBatch: null })}
                                     className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-50 border border-[#E2E8F0] text-[#0F172A] text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
                                 >
                                     <Plus className="w-4 h-4 text-[#059669]" /> {t.addBatchBtn}

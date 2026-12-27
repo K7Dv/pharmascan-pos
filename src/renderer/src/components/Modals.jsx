@@ -126,9 +126,25 @@ export function QuickAddModal({ parsed, currency, t, onClose, onSave }) {
     );
 }
 
-export function AddBatchModal({ product, t, onClose, onSave }) {
-    const [form, setForm] = useState({ lot: '', expiry: '', serial: '', qty: '10' });
+export function AddBatchModal({ product, initialBatch = null, t, onClose, onSave }) {
+    const [form, setForm] = useState({
+        lot: initialBatch?.lot || '',
+        expiry: initialBatch?.expiry || '',
+        serial: initialBatch?.serial || '',
+        qty: initialBatch?.qty !== undefined ? String(initialBatch.qty) : '10',
+    });
     const [saving, setSaving] = useState(false);
+    const qtyRef = useRef(null);
+    const hasPrefill = Boolean(initialBatch?.lot || initialBatch?.expiry);
+
+    useEffect(() => {
+        if (hasPrefill) {
+            setTimeout(() => {
+                qtyRef.current?.focus();
+                qtyRef.current?.select();
+            }, 60);
+        }
+    }, [hasPrefill]);
 
     return (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-[2px] z-50 flex items-center justify-center p-4">
@@ -136,9 +152,12 @@ export function AddBatchModal({ product, t, onClose, onSave }) {
                 onSubmit={async (e) => {
                     e.preventDefault();
                     if (saving) return;
+                    const qtyNum = Math.floor(Number(form.qty) || 0);
+                    if (qtyNum < 1) return;
+                    if (!form.lot.trim() && !form.expiry.trim()) return;
                     setSaving(true);
                     try {
-                        await onSave(product, form);
+                        await onSave(product, { ...form, qty: String(qtyNum) });
                     } finally {
                         setSaving(false);
                     }
@@ -152,15 +171,15 @@ export function AddBatchModal({ product, t, onClose, onSave }) {
                 <div className="p-5 grid grid-cols-2 gap-3">
                     <div>
                         <label className="block text-xs font-semibold text-slate-600 mb-1">{t.lot}</label>
-                        <input type="text" required value={form.lot} onChange={(e) => setForm({ ...form, lot: e.target.value })} placeholder="LOT-26A" className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm font-mono" />
+                        <input type="text" required={!form.expiry.trim()} value={form.lot} onChange={(e) => setForm({ ...form, lot: e.target.value })} placeholder="LOT-26A" className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm font-mono" />
                     </div>
                     <div>
                         <label className="block text-xs font-semibold text-slate-600 mb-1">{t.expiry}</label>
-                        <input type="date" required value={form.expiry} onChange={(e) => setForm({ ...form, expiry: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm font-mono" />
+                        <input type="date" required={!form.lot.trim()} value={form.expiry} onChange={(e) => setForm({ ...form, expiry: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm font-mono" />
                     </div>
                     <div>
                         <label className="block text-xs font-semibold text-slate-600 mb-1">{t.initialStock}</label>
-                        <input type="number" min={1} step={1} value={form.qty} onChange={(e) => setForm({ ...form, qty: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm tabular-nums" />
+                        <input ref={qtyRef} type="number" min={1} step={1} required value={form.qty} onChange={(e) => setForm({ ...form, qty: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm tabular-nums" />
                     </div>
                     <div>
                         <label className="block text-xs font-semibold text-slate-600 mb-1">{t.serial}</label>
