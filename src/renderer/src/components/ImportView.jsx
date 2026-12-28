@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowRight, CheckCircle2, Download, FileSpreadsheet, Upload } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Download, FileSpreadsheet, Lock, Unlock, Upload } from 'lucide-react';
 import { SAMPLE_WHOLESALER_CSV } from '../i18n.js';
 import { downloadFile } from '../utils/helpers.js';
 
@@ -23,7 +23,30 @@ export default function ImportView({
     handleSheetChange,
     executeCsvImport,
     showToast,
+    isOwnerLocked = false,
+    onRequestUnlock,
 }) {
+    if (isOwnerLocked) {
+        return (
+            <div className="bg-white border border-[#E2E8F0] rounded-2xl p-10 text-center shadow-xs max-w-xl mx-auto space-y-4">
+                <div className="w-14 h-14 rounded-2xl bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] flex items-center justify-center mx-auto">
+                    <Lock className="w-7 h-7" />
+                </div>
+                <div className="space-y-1.5">
+                    <h2 className="text-lg font-bold text-[#0F172A]">{t.importLockedTitle}</h2>
+                    <p className="text-sm text-[#475569] leading-relaxed">{t.importLockedDesc}</p>
+                </div>
+                <button
+                    type="button"
+                    onClick={onRequestUnlock}
+                    className="px-5 py-2.5 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-sm font-bold inline-flex items-center gap-2 shadow-xs transition-colors"
+                >
+                    <Unlock className="w-4 h-4" /> {t.ownerUnlockBtn}
+                </button>
+            </div>
+        );
+    }
+
     return (
         <div className="space-y-5">
             {/* Step Indicator */}

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Trash2, X } from 'lucide-react';
+import { Lock, Trash2, X } from 'lucide-react';
 
 export function QuickAddModal({ parsed, currency, t, onClose, onSave }) {
     const pre = parsed?.prefill || {};
@@ -338,6 +338,108 @@ export function ConfirmDialog({ dialog, t, onCancel }) {
                     </button>
                 </div>
             </div>
+        </div>
+    );
+}
+
+export function OwnerPinModal({ t, onClose, onUnlock }) {
+    const [pin, setPin] = useState('');
+    const [error, setError] = useState('');
+    const [busy, setBusy] = useState(false);
+    const inputRef = useRef(null);
+
+    useEffect(() => {
+        setTimeout(() => inputRef.current?.focus(), 60);
+    }, []);
+
+    useEffect(() => {
+        const onKey = (e) => {
+            if (e.key === 'Escape' && !busy) {
+                e.preventDefault();
+                onClose();
+            }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [busy, onClose]);
+
+    const handleSubmit = async (e) => {
+        e.preventDefault();
+        if (busy) return;
+        const clean = pin.trim();
+        if (!/^\d{4,6}$/.test(clean)) {
+            setError(t.pinFormatError);
+            return;
+        }
+        setBusy(true);
+        setError('');
+        try {
+            const res = await onUnlock(clean);
+            if (!res?.ok) {
+                setPin('');
+                if (res?.errorCode === 'PIN_LOCKED_OUT') {
+                    setError(t.pinLockoutError.replace('{sec}', String(res.retryAfterSec ?? 30)));
+                } else {
+                    setError(t.pinWrongError);
+                }
+                setTimeout(() => inputRef.current?.focus(), 40);
+            }
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    return (
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-[2px] z-50 flex items-center justify-center p-4">
+            <form
+                onSubmit={handleSubmit}
+                className="bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl max-w-sm w-full overflow-hidden"
+            >
+                <div className="px-6 py-4 bg-slate-50 border-b border-[#E2E8F0] flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                        <div className="w-8 h-8 rounded-lg bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] flex items-center justify-center shrink-0">
+                            <Lock className="w-4 h-4" />
+                        </div>
+                        <h3 className="font-bold text-sm text-[#0F172A]">{t.ownerPinModalTitle}</h3>
+                    </div>
+                    <button type="button" disabled={busy} onClick={onClose} className="text-slate-400 hover:text-slate-700 disabled:opacity-40">
+                        <X className="w-5 h-5" />
+                    </button>
+                </div>
+
+                <div className="p-6 space-y-4">
+                    <p className="text-xs text-[#475569] leading-relaxed">{t.ownerPinModalSub}</p>
+                    <div>
+                        <input
+                            ref={inputRef}
+                            type="password"
+                            inputMode="numeric"
+                            maxLength={6}
+                            value={pin}
+                            onChange={(e) => {
+                                setPin(e.target.value.replace(/\D/g, ''));
+                                if (error) setError('');
+                            }}
+                            placeholder={t.ownerPinPlaceholder}
+                            className="w-full h-11 px-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] text-center text-lg font-mono font-bold tracking-[0.4em] text-[#0F172A] placeholder:tracking-normal placeholder:text-xs placeholder:font-sans placeholder:text-[#94A3B8] focus:outline-none focus:border-[#059669] focus:ring-2 focus:ring-[#059669]/25"
+                        />
+                    </div>
+                    {error && (
+                        <div className="px-3 py-2 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-xs font-semibold text-[#DC2626]">
+                            {error}
+                        </div>
+                    )}
+                </div>
+
+                <div className="px-6 py-3.5 bg-slate-50 border-t border-[#E2E8F0] flex justify-end gap-2">
+                    <button type="button" disabled={busy} onClick={onClose} className="px-4 py-2 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-200/70 disabled:opacity-40">
+                        {t.cancel}
+                    </button>
+                    <button type="submit" disabled={busy || pin.length < 4} className="px-5 py-2 rounded-lg bg-[#059669] hover:bg-[#047857] disabled:opacity-40 text-white text-xs font-bold shadow-xs">
+                        {t.ownerPinUnlockAction}
+                    </button>
+                </div>
+            </form>
         </div>
     );
 }

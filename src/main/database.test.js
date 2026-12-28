@@ -978,4 +978,198 @@ describe('node:sqlite database controller', () => {
     expect(added.providerPrice).toBe(310);
     expect(added.stock).toBe(10);
   });
+
+  describe('Owner PIN lock & anti-theft guards', () => {
+    it('starts unlocked when no PIN is set and never leaks PIN hash/salt/raw PIN via settings', () => {
+      controller = createDatabaseController({ dbPath, isPackaged: true });
+      const db = controller.open();
+
+      expect(controller.getOwnerAuthStatus()).toMatchObject({ hasPin: false, unlocked: true });
+      expect(controller.getAllState().ownerAuth).toMatchObject({ hasPin: false, unlocked: true });
+
+      // Invalid format rejected
+      const badFmt = controller.setOwnerPin({ newPin: '12ab' });
+      expect(badFmt.ok).toBe(false);
+      expect(badFmt.errorCode).toBe('INVALID_PIN_FORMAT');
+
+      const setRes = controller.setOwnerPin({ newPin: '2580' });
+      expect(setRes.ok).toBe(true);
+      expect(setRes.ownerAuth).toMatchObject({ hasPin: true, unlocked: true, autoLockMinutes: 10 });
+
+      const publicSettings = controller.getSettings();
+      expect(publicSettings._owner_pin_hash).toBeUndefined();
+      expect(publicSettings._owner_pin_salt).toBeUndefined();
+      expect(publicSettings._owner_auto_lock_minutes).toBeUndefined();
+
+      const rawValues = db.prepare('SELECT key, value FROM settings').all();
+      expect(rawValues.some((r) => String(r.value).includes('2580'))).toBe(false);
+      expect(rawValues.some((r) => r.key === '_owner_pin_hash')).toBe(true);
+      expect(rawValues.some((r) => r.key === '_owner_pin_salt')).toBe(true);
+    });
+
+    it('blocks all protected atomic & legacy mutations when locked while keeping sales, scans, language, and audio open', () => {
+      controller = createDatabaseController({ dbPath, isPackaged: true });
+      controller.open();
+
+      controller.saveProductAtomic({
+        id: 'p-sec-1',
+        code: '6130002000111',
+        name: 'Protected Med',
+        providerPrice: 200,
+        stock: 5,
+        batches: [{ id: 'b-sec-1', lot: 'SEC1', expiry: '2028-01-01', qty: 5 }],
+      });
+      controller.saveProductAtomic({
+        id: 'p-sec-unbat',
+        code: '6130002000222',
+        name: 'Unbatched Med',
+        providerPrice: 100,
+        stock: 4,
+      });
+
+      controller.setOwnerPin({ newPin: '1234' });
+      controller.lockOwnerSession();
+      expect(controller.getOwnerAuthStatus().unlocked).toBe(false);
+
+      // Atomic writers return OWNER_LOCKED without mutating state
+      expect(controller.saveProductAtomic({ id: 'p-hack', code: '999', name: 'Hack', providerPrice: 1, stock: 1 }).errorCode).toBe('OWNER_LOCKED');
+      expect(controller.deleteProductAtomic('p-sec-1').errorCode).toBe('OWNER_LOCKED');
+      expect(controller.addBatchAtomic('p-sec-1', { lot: 'X', expiry: '2028-01-01', qty: 2 }).errorCode).toBe('OWNER_LOCKED');
+      expect(controller.adjustBatchQtyAtomic('b-sec-1', -2).errorCode).toBe('OWNER_LOCKED');
+      expect(controller.adjustProductStockAtomic('p-sec-unbat', -2).errorCode).toBe('OWNER_LOCKED');
+      expect(controller.importProductsUpsert([{ code: '888', name: 'Imp', providerPrice: 10 }]).errorCode).toBe('OWNER_LOCKED');
+      expect(controller.resetDemoData().errorCode).toBe('OWNER_LOCKED');
+      expect(controller.clearAllData().errorCode).toBe('OWNER_LOCKED');
+      expect(controller.restoreJsonState({ products: [] }).errorCode).toBe('OWNER_LOCKED');
+      expect(controller.setOwnerAutoLockMinutes(5).errorCode).toBe('OWNER_LOCKED');
+
+      // Protected settings change rejected
+      const badSettings = controller.saveSettings({ ...controller.getSettings(), currency: '€', language: 'fr' });
+      expect(badSettings.ok).toBe(false);
+      expect(badSettings.errorCode).toBe('OWNER_LOCKED');
+      expect(controller.getSettings().currency).toBe('DA');
+      expect(controller.getSettings().language).toBe('en');
+
+      const badThreshold = controller.saveSettings({ ...controller.getSettings(), nearExpiryDays: 30 });
+      expect(badThreshold.errorCode).toBe('OWNER_LOCKED');
+
+      // Legacy bulk writers throw Error with code='OWNER_LOCKED'
+      expect(() => controller.saveProducts([])).toThrow(/Owner PIN required/);
+      expect(() => controller.upsertProduct({ id: 'p-x', code: '1', name: 'X' })).toThrow(/Owner PIN required/);
+      expect(() => controller.deleteProduct('p-sec-1')).toThrow(/Owner PIN required/);
+      expect(() => controller.saveBatches([])).toThrow(/Owner PIN required/);
+      expect(() => controller.saveProviderMappings([])).toThrow(/Owner PIN required/);
+      try {
+        controller.saveProducts([]);
+      } catch (err) {
+        expect(err.code).toBe('OWNER_LOCKED');
+      }
+
+      // Employee-safe operations STILL WORK while locked
+      const safeSettings = controller.saveSettings({
+        ...controller.getSettings(),
+        language: 'fr',
+        audioEnabled: false,
+      });
+      expect(safeSettings.language).toBe('fr');
+      expect(safeSettings.audioEnabled).toBe(false);
+      expect(safeSettings.currency).toBe('DA');
+
+      const sale = controller.completeSale({
+        items: [{ productId: 'p-sec-1', code: '6130002000111', name: 'Protected Med', unitPrice: 200, qty: 2 }],
+        cashGiven: 500,
+      });
+      expect(sale.ok).toBe(true);
+      expect(sale.state.products.find((p) => p.id === 'p-sec-1').stock).toBe(3);
+
+      const scan = controller.recordScanHistory({
+        productId: 'p-sec-1',
+        name: 'Protected Med',
+        code: '6130002000111',
+        format: 'EAN-13',
+        price: 200,
+        timestamp: '10:00',
+      });
+      expect(scan.ok).toBe(true);
+
+      // Re-verify protected items stayed intact
+      expect(controller.listProducts()).toHaveLength(2);
+      expect(controller.listBatches().find((b) => b.id === 'b-sec-1').qty).toBe(3);
+    });
+
+    it('enforces 5-attempt lockout, auto-lock timeout, change/disable PIN, and locked startup on reopen', () => {
+      controller = createDatabaseController({ dbPath, isPackaged: true });
+      controller.open();
+
+      const t0 = 1_700_000_000_000;
+      controller.setOwnerPin({ newPin: '4321' }, t0);
+      expect(controller.setOwnerAutoLockMinutes(5, t0).ok).toBe(true);
+      controller.lockOwnerSession(t0);
+
+      // 4 wrong attempts -> INVALID_PIN
+      for (let i = 0; i < 4; i++) {
+        const fail = controller.unlockOwnerSession('0000', t0 + i * 100);
+        expect(fail.ok).toBe(false);
+        expect(fail.errorCode).toBe('INVALID_PIN');
+      }
+      // 5th wrong attempt -> 30s lockout
+      const fifth = controller.unlockOwnerSession('0000', t0 + 400);
+      expect(fifth.ok).toBe(false);
+      expect(fifth.errorCode).toBe('PIN_LOCKED_OUT');
+      expect(fifth.retryAfterSec).toBe(30);
+
+      // Even correct PIN is blocked during cooldown
+      const duringCooldown = controller.unlockOwnerSession('4321', t0 + 5_000);
+      expect(duringCooldown.ok).toBe(false);
+      expect(duringCooldown.errorCode).toBe('PIN_LOCKED_OUT');
+
+      // After cooldown expires, correct PIN unlocks
+      const unlocked = controller.unlockOwnerSession('4321', t0 + 31_000);
+      expect(unlocked.ok).toBe(true);
+      expect(controller.isOwnerUnlocked(t0 + 31_000)).toBe(true);
+
+      // Auto-lock after 5 minutes of inactivity
+      expect(controller.isOwnerUnlocked(t0 + 31_000 + 4 * 60_000)).toBe(true);
+      expect(controller.isOwnerUnlocked(t0 + 31_000 + 5 * 60_000)).toBe(false);
+
+      // Change PIN requires correct current PIN
+      const badChange = controller.setOwnerPin({ currentPin: '9999', newPin: '5678' }, t0 + 600_000);
+      expect(badChange.ok).toBe(false);
+      expect(badChange.errorCode).toBe('INVALID_PIN');
+
+      const goodChange = controller.setOwnerPin({ currentPin: '4321', newPin: '567890' }, t0 + 600_100);
+      expect(goodChange.ok).toBe(true);
+      expect(goodChange.ownerAuth.unlocked).toBe(true);
+
+      // Reopening DB starts locked when PIN exists
+      controller.close();
+      controller = createDatabaseController({ dbPath, isPackaged: true });
+      controller.open();
+      expect(controller.getOwnerAuthStatus(t0 + 600_200)).toMatchObject({
+        hasPin: true,
+        unlocked: false,
+      });
+
+      // Old PIN fails, new PIN unlocks (use current wall-clock time before calling restoreJsonState)
+      expect(controller.unlockOwnerSession('4321', t0 + 600_300).ok).toBe(false);
+      expect(controller.unlockOwnerSession('567890').ok).toBe(true);
+
+      // JSON restore must NOT overwrite or clear Owner PIN keys
+      const restore = controller.restoreJsonState({
+        products: [{ id: 'p-r', code: '111', name: 'R', providerPrice: 10, stock: 1 }],
+        settings: { _owner_pin_hash: '', _owner_pin_salt: '', currency: 'DZD' },
+      });
+      expect(restore.ok).toBe(true);
+      expect(controller.isOwnerPinSet()).toBe(true);
+
+      // Disable PIN requires current PIN and restores default unlocked state
+      expect(controller.disableOwnerPin('1111').ok).toBe(false);
+      const disabled = controller.disableOwnerPin('567890');
+      expect(disabled.ok).toBe(true);
+      expect(controller.getOwnerAuthStatus()).toMatchObject({
+        hasPin: false,
+        unlocked: true,
+      });
+    });
+  });
 });

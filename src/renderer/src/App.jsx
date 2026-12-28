@@ -4,11 +4,13 @@ import {
     CheckCircle2,
     ChevronDown,
     ChevronUp,
+    Lock,
     Menu,
     Package,
     ScanBarcode,
     Settings,
     Sparkles,
+    Unlock,
     Upload,
     Volume2,
     VolumeX,
@@ -49,12 +51,20 @@ import {
     AddBatchModal,
     ConfirmDialog,
     EditProductModal,
+    OwnerPinModal,
     QuickAddModal,
 } from './components/Modals.jsx';
 
 // Backward-compatible re-exports
 export { parseScannedCode } from './utils/scanner.js';
 export { getActiveProductBatches, getAvailableStock } from './utils/helpers.js';
+
+const DEFAULT_OWNER_AUTH = {
+    hasPin: false,
+    unlocked: true,
+    autoLockMinutes: 10,
+    lockoutRemainingSec: 0,
+};
 
 export default function App() {
     const [products, setProducts] = useState([]);
@@ -89,6 +99,12 @@ export default function App() {
     const [addBatchModal, setAddBatchModal] = useState(null);
     const [confirmDialog, setConfirmDialog] = useState(null);
     const [toast, setToast] = useState(null);
+
+    // Owner PIN Auth state
+    const [ownerAuth, setOwnerAuth] = useState(DEFAULT_OWNER_AUTH);
+    const [pinModalOpen, setPinModalOpen] = useState(false);
+    const pendingOwnerActionRef = useRef(null);
+    const isOwnerLocked = Boolean(ownerAuth.hasPin && !ownerAuth.unlocked);
 
     // Inventory filters
     const [invSearch, setInvSearch] = useState('');
@@ -152,6 +168,9 @@ export default function App() {
         setProviderMappings(nextMappings);
         setScanHistory(nextHistory);
         setSettings(nextSettings);
+        if (data.ownerAuth && typeof data.ownerAuth === 'object') {
+            setOwnerAuth({ ...DEFAULT_OWNER_AUTH, ...data.ownerAuth });
+        }
     }, []);
 
     const hydrateFromDatabase = useCallback(
@@ -184,9 +203,138 @@ export default function App() {
         };
     }, [hydrateFromDatabase]);
 
-    const handleSaveError = useCallback(() => {
-        showToast('Failed to save changes to local SQLite database', 'error');
-    }, [showToast]);
+    const handleSaveError = useCallback(
+        (err) => {
+            if (err?.code === 'OWNER_LOCKED' || String(err?.message || '').includes('OWNER_LOCKED')) {
+                showToast(t.ownerLockedToast, 'error');
+                setPinModalOpen(true);
+                return;
+            }
+            showToast('Failed to save changes to local SQLite database', 'error');
+        },
+        [showToast, t.ownerLockedToast]
+    );
+
+    const closePinModal = useCallback(() => {
+        pendingOwnerActionRef.current = null;
+        setPinModalOpen(false);
+    }, []);
+
+    const handleOwnerLockedResponse = useCallback(
+        (res) => {
+            if (res?.ownerAuth) {
+                setOwnerAuth({ ...DEFAULT_OWNER_AUTH, ...res.ownerAuth });
+            }
+            showToast(t.ownerLockedToast, 'error');
+            setPinModalOpen(true);
+        },
+        [showToast, t.ownerLockedToast]
+    );
+
+    const requireOwner = useCallback(
+        (actionFn) => {
+            if (!isOwnerLocked) {
+                actionFn();
+                return;
+            }
+            pendingOwnerActionRef.current = actionFn;
+            setPinModalOpen(true);
+        },
+        [isOwnerLocked]
+    );
+
+    const handleUnlockSubmit = useCallback(
+        async (pin) => {
+            const res = await getPharmaApi().unlockOwnerSession(pin);
+            if (res?.ownerAuth) {
+                setOwnerAuth({ ...DEFAULT_OWNER_AUTH, ...res.ownerAuth });
+            }
+            if (res?.ok) {
+                setPinModalOpen(false);
+                showToast(t.ownerUnlockedToast);
+                const next = pendingOwnerActionRef.current;
+                pendingOwnerActionRef.current = null;
+                if (next) next();
+            }
+            return res;
+        },
+        [showToast, t.ownerUnlockedToast]
+    );
+
+    const handleLockNow = useCallback(async () => {
+        try {
+            const res = await getPharmaApi().lockOwnerSession();
+            if (res?.ownerAuth) {
+                setOwnerAuth({ ...DEFAULT_OWNER_AUTH, ...res.ownerAuth });
+            }
+            showToast(t.ownerLockedNowToast, 'info');
+        } catch (err) {
+            console.error('Lock failed:', err);
+        }
+    }, [showToast, t.ownerLockedNowToast]);
+
+    const handleSetOwnerPin = useCallback(
+        async (payload) => {
+            const res = await getPharmaApi().setOwnerPin(payload);
+            if (res?.ownerAuth) {
+                setOwnerAuth({ ...DEFAULT_OWNER_AUTH, ...res.ownerAuth });
+            }
+            if (res?.ok) {
+                showToast(t.pinSavedToast);
+            }
+            return res;
+        },
+        [showToast, t.pinSavedToast]
+    );
+
+    const handleDisableOwnerPin = useCallback(
+        async (currentPin) => {
+            const res = await getPharmaApi().disableOwnerPin(currentPin);
+            if (res?.ownerAuth) {
+                setOwnerAuth({ ...DEFAULT_OWNER_AUTH, ...res.ownerAuth });
+            }
+            if (res?.ok) {
+                showToast(t.pinRemovedToast, 'info');
+            }
+            return res;
+        },
+        [showToast, t.pinRemovedToast]
+    );
+
+    const handleSetAutoLockMinutes = useCallback(
+        async (minutes) => {
+            const res = await getPharmaApi().setOwnerAutoLockMinutes(minutes);
+            if (res?.errorCode === 'OWNER_LOCKED') {
+                handleOwnerLockedResponse(res);
+                return;
+            }
+            if (res?.ownerAuth) {
+                setOwnerAuth({ ...DEFAULT_OWNER_AUTH, ...res.ownerAuth });
+            }
+        },
+        [handleOwnerLockedResponse]
+    );
+
+    // Periodically sync auto-lock state from main process while unlocked with a PIN set
+    useEffect(() => {
+        if (!isHydrated || !ownerAuth.hasPin || !ownerAuth.unlocked) return;
+        const syncAuth = async () => {
+            try {
+                const status = await getPharmaApi().getOwnerAuthStatus();
+                if (status && typeof status === 'object') {
+                    setOwnerAuth({ ...DEFAULT_OWNER_AUTH, ...status });
+                }
+            } catch {
+                // Non-fatal
+            }
+        };
+        const timer = setInterval(syncAuth, 15_000);
+        window.addEventListener('focus', syncAuth);
+        return () => {
+            clearInterval(timer);
+            window.removeEventListener('focus', syncAuth);
+        };
+    }, [isHydrated, ownerAuth.hasPin, ownerAuth.unlocked]);
 
     // Persist ONLY settings & providerMappings via ordered FIFO queue.
     // Products, batches, scanHistory, and demo flag use atomic IPC calls.
@@ -198,8 +346,22 @@ export default function App() {
     useEffect(() => {
         if (!isHydrated || lastSavedRef.current.settings === settings) return;
         lastSavedRef.current.settings = settings;
-        StorageAdapter.save('settings', settings, handleSaveError);
-    }, [isHydrated, settings, handleSaveError]);
+        StorageAdapter.save('settings', settings, handleSaveError).then(async (res) => {
+            if (res?.ok === false && res?.errorCode === 'OWNER_LOCKED') {
+                handleOwnerLockedResponse(res);
+                try {
+                    const freshSettings = await getPharmaApi().getSettings();
+                    if (freshSettings) {
+                        const merged = { ...DEFAULT_SETTINGS, ...freshSettings };
+                        lastSavedRef.current.settings = merged;
+                        setSettings(merged);
+                    }
+                } catch {
+                    // Ignore revert read failure
+                }
+            }
+        });
+    }, [isHydrated, settings, handleSaveError, handleOwnerLockedResponse]);
 
     useEffect(() => {
         document.documentElement.dir = isRtl ? 'rtl' : 'ltr';
@@ -451,7 +613,12 @@ export default function App() {
                     });
             } else {
                 playAudioTone('unknown', settings.audioEnabled);
-                setQuickAddModal({ parsed });
+                if (isOwnerLocked) {
+                    showToast(t.ownerLockedToast, 'error');
+                    requireOwner(() => setQuickAddModal({ parsed }));
+                } else {
+                    setQuickAddModal({ parsed });
+                }
             }
         },
         [
@@ -461,15 +628,20 @@ export default function App() {
             settings.audioEnabled,
             autoAddToBasket,
             addToBasket,
+            isOwnerLocked,
+            requireOwner,
             showToast,
             t.expiredBlockedToast,
+            t.ownerLockedToast,
         ]
     );
 
     // Global HID Scanner Listener + Keyboard Shortcuts
     const scanBufferRef = useRef('');
     const lastKeyTimeRef = useRef(0);
-    const anyModalOpen = Boolean(quickAddModal || editModalProduct || addBatchModal || confirmDialog);
+    const anyModalOpen = Boolean(
+        quickAddModal || editModalProduct || addBatchModal || confirmDialog || pinModalOpen
+    );
     const scannerActive = activeView === 'scan' && !inputFocused && !anyModalOpen && !showInlineTag;
 
     useEffect(() => {
@@ -494,7 +666,7 @@ export default function App() {
                     const prod = products.find((p) => p.id === activeProductId);
                     if (prod) {
                         e.preventDefault();
-                        setEditModalProduct(prod);
+                        requireOwner(() => setEditModalProduct(prod));
                         return;
                     }
                 }
@@ -541,6 +713,7 @@ export default function App() {
         settings.maxDelayMs,
         settings.azertyFix,
         handleScan,
+        requireOwner,
     ]);
 
     const activeProduct = useMemo(
@@ -596,38 +769,50 @@ export default function App() {
             .slice(0, 6);
     }, [manualQuery, products]);
 
-    // Atomic Stock, Batch, Tag & Product mutations
-    const adjustBatchQty = async (batchId, delta) => {
-        try {
-            const res = await getPharmaApi().adjustBatchQty(batchId, delta);
-            if (!res?.ok) {
-                if (res?.state) applyDatabaseState(res.state);
-                showToast(res?.message || 'Could not update batch quantity', 'error');
-                return;
+    // Atomic Stock, Batch, Tag & Product mutations (Owner PIN enforced)
+    const adjustBatchQty = (batchId, delta) => {
+        requireOwner(async () => {
+            try {
+                const res = await getPharmaApi().adjustBatchQty(batchId, delta);
+                if (res?.errorCode === 'OWNER_LOCKED') {
+                    handleOwnerLockedResponse(res);
+                    return;
+                }
+                if (!res?.ok) {
+                    if (res?.state) applyDatabaseState(res.state);
+                    showToast(res?.message || 'Could not update batch quantity', 'error');
+                    return;
+                }
+                if (res.state) applyDatabaseState(res.state);
+            } catch (err) {
+                console.error('Failed to adjust batch qty:', err);
+                showToast(err?.message || 'Could not update batch quantity', 'error');
             }
-            if (res.state) applyDatabaseState(res.state);
-        } catch (err) {
-            console.error('Failed to adjust batch qty:', err);
-            showToast(err?.message || 'Could not update batch quantity', 'error');
-        }
+        });
     };
 
-    const adjustProductStock = async (productId, delta) => {
-        try {
-            const res = await getPharmaApi().adjustProductStock(productId, delta);
-            if (!res?.ok) {
-                if (res?.state) applyDatabaseState(res.state);
-                showToast(res?.message || 'Could not update stock', 'error');
-                return;
+    const adjustProductStock = (productId, delta) => {
+        requireOwner(async () => {
+            try {
+                const res = await getPharmaApi().adjustProductStock(productId, delta);
+                if (res?.errorCode === 'OWNER_LOCKED') {
+                    handleOwnerLockedResponse(res);
+                    return;
+                }
+                if (!res?.ok) {
+                    if (res?.state) applyDatabaseState(res.state);
+                    showToast(res?.message || 'Could not update stock', 'error');
+                    return;
+                }
+                if (res.state) applyDatabaseState(res.state);
+            } catch (err) {
+                console.error('Failed to adjust product stock:', err);
+                showToast(err?.message || 'Could not update stock', 'error');
             }
-            if (res.state) applyDatabaseState(res.state);
-        } catch (err) {
-            console.error('Failed to adjust product stock:', err);
-            showToast(err?.message || 'Could not update stock', 'error');
-        }
+        });
     };
 
-    const addInlineTag = async (productId, newTag) => {
+    const addInlineTag = (productId, newTag) => {
         const clean = newTag.trim();
         setInlineTagInput('');
         setShowInlineTag(false);
@@ -640,21 +825,27 @@ export default function App() {
             tags: [...(prod.tags || []), clean],
             updatedAt: new Date().toISOString(),
         };
-        try {
-            const res = await getPharmaApi().saveProductAtomic(productPayload);
-            if (!res?.ok) {
-                if (res?.state) applyDatabaseState(res.state);
-                showToast(res?.message || 'Failed to add tag', 'error');
-                return;
+        requireOwner(async () => {
+            try {
+                const res = await getPharmaApi().saveProductAtomic(productPayload);
+                if (res?.errorCode === 'OWNER_LOCKED') {
+                    handleOwnerLockedResponse(res);
+                    return;
+                }
+                if (!res?.ok) {
+                    if (res?.state) applyDatabaseState(res.state);
+                    showToast(res?.message || 'Failed to add tag', 'error');
+                    return;
+                }
+                if (res.state) applyDatabaseState(res.state);
+            } catch (err) {
+                console.error('Failed to add tag:', err);
+                showToast(err?.message || 'Failed to add tag', 'error');
             }
-            if (res.state) applyDatabaseState(res.state);
-        } catch (err) {
-            console.error('Failed to add tag:', err);
-            showToast(err?.message || 'Failed to add tag', 'error');
-        }
+        });
     };
 
-    const removeInlineTag = async (productId, tagToRemove) => {
+    const removeInlineTag = (productId, tagToRemove) => {
         const prod = products.find((p) => p.id === productId);
         if (!prod) return;
         const { batches: _omit, ...productPayload } = {
@@ -662,18 +853,24 @@ export default function App() {
             tags: (prod.tags || []).filter((x) => x !== tagToRemove),
             updatedAt: new Date().toISOString(),
         };
-        try {
-            const res = await getPharmaApi().saveProductAtomic(productPayload);
-            if (!res?.ok) {
-                if (res?.state) applyDatabaseState(res.state);
-                showToast(res?.message || 'Failed to remove tag', 'error');
-                return;
+        requireOwner(async () => {
+            try {
+                const res = await getPharmaApi().saveProductAtomic(productPayload);
+                if (res?.errorCode === 'OWNER_LOCKED') {
+                    handleOwnerLockedResponse(res);
+                    return;
+                }
+                if (!res?.ok) {
+                    if (res?.state) applyDatabaseState(res.state);
+                    showToast(res?.message || 'Failed to remove tag', 'error');
+                    return;
+                }
+                if (res.state) applyDatabaseState(res.state);
+            } catch (err) {
+                console.error('Failed to remove tag:', err);
+                showToast(err?.message || 'Failed to remove tag', 'error');
             }
-            if (res.state) applyDatabaseState(res.state);
-        } catch (err) {
-            console.error('Failed to remove tag:', err);
-            showToast(err?.message || 'Failed to remove tag', 'error');
-        }
+        });
     };
 
     const saveQuickAdd = async (formData, modalBatches = []) => {
@@ -720,6 +917,10 @@ export default function App() {
                 { ...newProduct, batches: validBatches },
                 { clearDemoFlag: true }
             );
+            if (res?.errorCode === 'OWNER_LOCKED') {
+                handleOwnerLockedResponse(res);
+                return;
+            }
             if (!res?.ok) {
                 if (res?.state) applyDatabaseState(res.state);
                 showToast(res?.message || 'Could not save product', 'error');
@@ -759,6 +960,10 @@ export default function App() {
                 updatedAt: new Date().toISOString(),
                 batches: validBatches,
             });
+            if (res?.errorCode === 'OWNER_LOCKED') {
+                handleOwnerLockedResponse(res);
+                return;
+            }
             if (!res?.ok) {
                 if (res?.state) applyDatabaseState(res.state);
                 showToast(res?.message || 'Could not update product', 'error');
@@ -786,6 +991,10 @@ export default function App() {
                 serial: String(batchData.serial || '').trim(),
                 qty,
             });
+            if (res?.errorCode === 'OWNER_LOCKED') {
+                handleOwnerLockedResponse(res);
+                return;
+            }
             if (!res?.ok) {
                 if (res?.state) applyDatabaseState(res.state);
                 showToast(res?.message || 'Could not add batch', 'error');
@@ -801,30 +1010,36 @@ export default function App() {
     };
 
     const deleteProduct = (prod) => {
-        setConfirmDialog({
-            title: t.confirmDelete,
-            message: `Delete "${prod.name}" (${prod.code}) and all associated batches?`,
-            danger: true,
-            onConfirm: async () => {
-                setConfirmDialog(null);
-                try {
-                    const res = await getPharmaApi().deleteProductAtomic(prod.id);
-                    if (!res?.ok) {
-                        if (res?.state) applyDatabaseState(res.state);
-                        showToast(res?.message || 'Could not delete product', 'error');
-                        return;
+        requireOwner(() => {
+            setConfirmDialog({
+                title: t.confirmDelete,
+                message: `Delete "${prod.name}" (${prod.code}) and all associated batches?`,
+                danger: true,
+                onConfirm: async () => {
+                    setConfirmDialog(null);
+                    try {
+                        const res = await getPharmaApi().deleteProductAtomic(prod.id);
+                        if (res?.errorCode === 'OWNER_LOCKED') {
+                            handleOwnerLockedResponse(res);
+                            return;
+                        }
+                        if (!res?.ok) {
+                            if (res?.state) applyDatabaseState(res.state);
+                            showToast(res?.message || 'Could not delete product', 'error');
+                            return;
+                        }
+                        if (res.state) applyDatabaseState(res.state);
+                        if (activeProductId === prod.id) {
+                            setActiveProductId(null);
+                            setLastParsedScan(null);
+                        }
+                        showToast(`Deleted "${prod.name}"`, 'info');
+                    } catch (err) {
+                        console.error('Delete product failed:', err);
+                        showToast(err?.message || 'Could not delete product', 'error');
                     }
-                    if (res.state) applyDatabaseState(res.state);
-                    if (activeProductId === prod.id) {
-                        setActiveProductId(null);
-                        setLastParsedScan(null);
-                    }
-                    showToast(`Deleted "${prod.name}"`, 'info');
-                } catch (err) {
-                    console.error('Delete product failed:', err);
-                    showToast(err?.message || 'Could not delete product', 'error');
-                }
-            },
+                },
+            });
         });
     };
 
@@ -985,6 +1200,10 @@ export default function App() {
         });
         try {
             const res = await getPharmaApi().importProductsUpsert(rows, { updateExistingNames });
+            if (res?.errorCode === 'OWNER_LOCKED') {
+                handleOwnerLockedResponse(res);
+                return;
+            }
             if (res?.state) applyDatabaseState(res.state);
             showToast(t.importSuccess);
         } catch (err) {
@@ -1011,104 +1230,128 @@ export default function App() {
     };
 
     const handleRestoreBackup = () => {
-        setConfirmDialog({
-            title: t.restoreConfirmTitle,
-            message: t.restoreConfirmMsg,
-            danger: false,
-            onConfirm: async () => {
-                setConfirmDialog(null);
-                setBackupBusy(true);
-                try {
-                    const res = await getPharmaApi().restoreBackup();
-                    if (res?.canceled) return;
-                    if (res?.ok && res.state) {
-                        applyDatabaseState(res.state);
-                        setBasket([]);
-                        setCashGiven('');
-                        setActiveProductId(null);
-                        setLastParsedScan(null);
-                        showToast(`Restored from ${res.restoredFrom}`);
+        requireOwner(() => {
+            setConfirmDialog({
+                title: t.restoreConfirmTitle,
+                message: t.restoreConfirmMsg,
+                danger: false,
+                onConfirm: async () => {
+                    setConfirmDialog(null);
+                    setBackupBusy(true);
+                    try {
+                        const res = await getPharmaApi().restoreBackup();
+                        if (res?.canceled) return;
+                        if (res?.errorCode === 'OWNER_LOCKED') {
+                            handleOwnerLockedResponse(res);
+                            return;
+                        }
+                        if (res?.ok && res.state) {
+                            applyDatabaseState(res.state);
+                            setBasket([]);
+                            setCashGiven('');
+                            setActiveProductId(null);
+                            setLastParsedScan(null);
+                            showToast(`Restored from ${res.restoredFrom}`);
+                        }
+                    } catch (err) {
+                        console.error('Restore failed:', err);
+                        showToast(err?.message || 'Restore failed', 'error');
+                    } finally {
+                        setBackupBusy(false);
                     }
-                } catch (err) {
-                    console.error('Restore failed:', err);
-                    showToast(err?.message || 'Restore failed', 'error');
-                } finally {
-                    setBackupBusy(false);
-                }
-            },
+                },
+            });
         });
     };
 
     const handleRestoreJson = async (data) => {
-        try {
-            const res = await getPharmaApi().restoreJsonState(data);
-            if (!res?.ok) {
-                showToast(res?.message || 'Invalid JSON backup', 'error');
-                return;
+        requireOwner(async () => {
+            try {
+                const res = await getPharmaApi().restoreJsonState(data);
+                if (res?.errorCode === 'OWNER_LOCKED') {
+                    handleOwnerLockedResponse(res);
+                    return;
+                }
+                if (!res?.ok) {
+                    showToast(res?.message || 'Invalid JSON backup', 'error');
+                    return;
+                }
+                if (res.state) applyDatabaseState(res.state);
+                setBasket([]);
+                setCashGiven('');
+                setActiveProductId(null);
+                setLastParsedScan(null);
+                showToast('Backup restored successfully');
+            } catch (err) {
+                console.error('JSON restore failed:', err);
+                showToast(err?.message || 'Invalid JSON backup', 'error');
             }
-            if (res.state) applyDatabaseState(res.state);
-            setBasket([]);
-            setCashGiven('');
-            setActiveProductId(null);
-            setLastParsedScan(null);
-            showToast('Backup restored successfully');
-        } catch (err) {
-            console.error('JSON restore failed:', err);
-            showToast(err?.message || 'Invalid JSON backup', 'error');
-        }
+        });
     };
 
     const handleRequestResetDemo = () => {
-        setConfirmDialog({
-            title: t.resetDemo,
-            message: 'Restore the Algerian pharmacy demo catalog and batches?',
-            danger: false,
-            onConfirm: async () => {
-                setConfirmDialog(null);
-                try {
-                    const res = await getPharmaApi().resetDemoData();
-                    if (!res?.ok) {
-                        showToast(res?.message || 'Could not reset demo data', 'error');
-                        return;
+        requireOwner(() => {
+            setConfirmDialog({
+                title: t.resetDemo,
+                message: 'Restore the Algerian pharmacy demo catalog and batches?',
+                danger: false,
+                onConfirm: async () => {
+                    setConfirmDialog(null);
+                    try {
+                        const res = await getPharmaApi().resetDemoData();
+                        if (res?.errorCode === 'OWNER_LOCKED') {
+                            handleOwnerLockedResponse(res);
+                            return;
+                        }
+                        if (!res?.ok) {
+                            showToast(res?.message || 'Could not reset demo data', 'error');
+                            return;
+                        }
+                        if (res.state) applyDatabaseState(res.state);
+                        setBasket([]);
+                        setCashGiven('');
+                        setActiveProductId(null);
+                        setLastParsedScan(null);
+                        showToast('Demo data restored');
+                    } catch (err) {
+                        console.error('Reset demo failed:', err);
+                        showToast(err?.message || 'Could not reset demo data', 'error');
                     }
-                    if (res.state) applyDatabaseState(res.state);
-                    setBasket([]);
-                    setCashGiven('');
-                    setActiveProductId(null);
-                    setLastParsedScan(null);
-                    showToast('Demo data restored');
-                } catch (err) {
-                    console.error('Reset demo failed:', err);
-                    showToast(err?.message || 'Could not reset demo data', 'error');
-                }
-            },
+                },
+            });
         });
     };
 
     const handleRequestClearAll = () => {
-        setConfirmDialog({
-            title: t.clearAll,
-            message: 'Delete ALL products, batches, and history from local storage?',
-            danger: true,
-            onConfirm: async () => {
-                setConfirmDialog(null);
-                try {
-                    const res = await getPharmaApi().clearAllData();
-                    if (!res?.ok) {
-                        showToast(res?.message || 'Could not clear data', 'error');
-                        return;
+        requireOwner(() => {
+            setConfirmDialog({
+                title: t.clearAll,
+                message: 'Delete ALL products, batches, and history from local storage?',
+                danger: true,
+                onConfirm: async () => {
+                    setConfirmDialog(null);
+                    try {
+                        const res = await getPharmaApi().clearAllData();
+                        if (res?.errorCode === 'OWNER_LOCKED') {
+                            handleOwnerLockedResponse(res);
+                            return;
+                        }
+                        if (!res?.ok) {
+                            showToast(res?.message || 'Could not clear data', 'error');
+                            return;
+                        }
+                        if (res.state) applyDatabaseState(res.state);
+                        setBasket([]);
+                        setCashGiven('');
+                        setActiveProductId(null);
+                        setLastParsedScan(null);
+                        showToast('All local data cleared', 'info');
+                    } catch (err) {
+                        console.error('Clear all failed:', err);
+                        showToast(err?.message || 'Could not clear data', 'error');
                     }
-                    if (res.state) applyDatabaseState(res.state);
-                    setBasket([]);
-                    setCashGiven('');
-                    setActiveProductId(null);
-                    setLastParsedScan(null);
-                    showToast('All local data cleared', 'info');
-                } catch (err) {
-                    console.error('Clear all failed:', err);
-                    showToast(err?.message || 'Could not clear data', 'error');
-                }
-            },
+                },
+            });
         });
     };
 
@@ -1325,6 +1568,34 @@ export default function App() {
                             </button>
                         )}
 
+                        {/* Owner PIN Lock/Unlock Pill */}
+                        {!ownerAuth.hasPin ? (
+                            <button
+                                onClick={() => setActiveView('settings')}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#F1F5F9] text-[#475569] border border-[#E2E8F0] hover:border-[#059669] hover:text-[#059669] transition-colors"
+                            >
+                                <Unlock className="w-3.5 h-3.5" />
+                                <span>{t.ownerNoPinBadge}</span>
+                            </button>
+                        ) : ownerAuth.unlocked ? (
+                            <button
+                                onClick={handleLockNow}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0] hover:bg-white hover:text-[#DC2626] hover:border-[#FECACA] transition-colors"
+                                title={t.ownerLockNow}
+                            >
+                                <Unlock className="w-3.5 h-3.5" />
+                                <span>{t.ownerUnlockedBadge}</span>
+                            </button>
+                        ) : (
+                            <button
+                                onClick={() => setPinModalOpen(true)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] hover:bg-[#DC2626] hover:text-white transition-colors"
+                            >
+                                <Lock className="w-3.5 h-3.5" />
+                                <span>{t.ownerLockedBadge}</span>
+                            </button>
+                        )}
+
                         <button
                             onClick={() => setSettings((s) => ({ ...s, audioEnabled: !s.audioEnabled }))}
                             className={`p-2 rounded-lg border transition-colors ${
@@ -1370,8 +1641,8 @@ export default function App() {
                                     adjustBatchQty={adjustBatchQty}
                                     autoAddToBasket={autoAddToBasket}
                                     addToBasket={addToBasket}
-                                    setEditModalProduct={setEditModalProduct}
-                                    setAddBatchModal={setAddBatchModal}
+                                    setEditModalProduct={(p) => requireOwner(() => setEditModalProduct(p))}
+                                    setAddBatchModal={(payload) => requireOwner(() => setAddBatchModal(payload))}
                                     onClearActive={() => {
                                         setActiveProductId(null);
                                         setLastParsedScan(null);
@@ -1382,6 +1653,7 @@ export default function App() {
                                     }}
                                     stats={stats}
                                     scanHistory={scanHistory}
+                                    isOwnerLocked={isOwnerLocked}
                                 />
                             </div>
                             <CounterBasket
@@ -1429,26 +1701,29 @@ export default function App() {
                             setInvStatusFilter={setInvStatusFilter}
                             filteredInventory={filteredInventory}
                             onAddProduct={() =>
-                                setQuickAddModal({
-                                    parsed: {
-                                        lookupCode: '',
-                                        format: 'Manual',
-                                        altCodes: [],
-                                        gtin: '',
-                                        lot: '',
-                                        expiry: '',
-                                        serial: '',
-                                        prefill: null,
-                                    },
-                                })
+                                requireOwner(() =>
+                                    setQuickAddModal({
+                                        parsed: {
+                                            lookupCode: '',
+                                            format: 'Manual',
+                                            altCodes: [],
+                                            gtin: '',
+                                            lot: '',
+                                            expiry: '',
+                                            serial: '',
+                                            prefill: null,
+                                        },
+                                    })
+                                )
                             }
                             onOpenInCounter={(productId, parsed) => {
                                 setActiveProductId(productId);
                                 setLastParsedScan(parsed);
                                 setActiveView('scan');
                             }}
-                            onEditProduct={(p) => setEditModalProduct(p)}
+                            onEditProduct={(p) => requireOwner(() => setEditModalProduct(p))}
                             onDeleteProduct={deleteProduct}
+                            isOwnerLocked={isOwnerLocked}
                         />
                     )}
 
@@ -1473,6 +1748,8 @@ export default function App() {
                             handleSheetChange={handleSheetChange}
                             executeCsvImport={executeCsvImport}
                             showToast={showToast}
+                            isOwnerLocked={isOwnerLocked}
+                            onRequestUnlock={() => setPinModalOpen(true)}
                         />
                     )}
 
@@ -1481,6 +1758,13 @@ export default function App() {
                             t={t}
                             settings={settings}
                             setSettings={setSettings}
+                            ownerAuth={ownerAuth}
+                            isOwnerLocked={isOwnerLocked}
+                            onRequestUnlock={() => setPinModalOpen(true)}
+                            onLockNow={handleLockNow}
+                            onSetOwnerPin={handleSetOwnerPin}
+                            onDisableOwnerPin={handleDisableOwnerPin}
+                            onSetAutoLockMinutes={handleSetAutoLockMinutes}
                             backupDir={backupDir}
                             backupBusy={backupBusy}
                             handleBackupNow={handleBackupNow}
@@ -1526,6 +1810,9 @@ export default function App() {
                 />
             )}
             <ConfirmDialog dialog={confirmDialog} t={t} onCancel={() => setConfirmDialog(null)} />
+            {pinModalOpen && (
+                <OwnerPinModal t={t} onClose={closePinModal} onUnlock={handleUnlockSubmit} />
+            )}
 
             {toast && (
                 <div

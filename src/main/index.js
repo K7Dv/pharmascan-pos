@@ -87,6 +87,16 @@ function registerIpcHandlers() {
 
   ipcMain.handle('pharma:settings:get', () => dbController.getSettings());
   ipcMain.handle('pharma:settings:save', (_e, settings) => dbController.saveSettings(settings));
+  ipcMain.handle('pharma:auth:status', () => dbController.getOwnerAuthStatus());
+  ipcMain.handle('pharma:auth:setPin', (_e, payload) => dbController.setOwnerPin(payload || {}));
+  ipcMain.handle('pharma:auth:unlock', (_e, pin) => dbController.unlockOwnerSession(pin));
+  ipcMain.handle('pharma:auth:lock', () => dbController.lockOwnerSession());
+  ipcMain.handle('pharma:auth:disablePin', (_e, currentPin) =>
+    dbController.disableOwnerPin(currentPin)
+  );
+  ipcMain.handle('pharma:auth:setAutoLock', (_e, minutes) =>
+    dbController.setOwnerAutoLockMinutes(minutes)
+  );
   ipcMain.handle('pharma:meta:setDemo', (_e, isDemoData) => ({
     isDemoData: dbController.setDemoFlag(isDemoData),
   }));
@@ -111,6 +121,14 @@ function registerIpcHandlers() {
     dbController.restoreJsonState(snapshot)
   );
   ipcMain.handle('pharma:backup:restore', async (_e, explicitPath) => {
+    if (!dbController.isOwnerUnlocked()) {
+      return {
+        ok: false,
+        errorCode: 'OWNER_LOCKED',
+        message: 'Owner PIN required',
+        ownerAuth: dbController.getOwnerAuthStatus(),
+      };
+    }
     let sourcePath = typeof explicitPath === 'string' && explicitPath.trim() ? explicitPath.trim() : '';
     if (!sourcePath) {
       const backupDir = getBackupDir();

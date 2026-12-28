@@ -50,6 +50,14 @@ contextBridge.exposeInMainWorld('pharmaAPI', {
   resetDemoData: () => ipcRenderer.invoke('pharma:meta:resetDemo'),
   clearAllData: () => ipcRenderer.invoke('pharma:meta:clearAll'),
 
+  // Owner PIN Auth
+  getOwnerAuthStatus: () => ipcRenderer.invoke('pharma:auth:status'),
+  setOwnerPin: (payload) => ipcRenderer.invoke('pharma:auth:setPin', payload),
+  unlockOwnerSession: (pin) => ipcRenderer.invoke('pharma:auth:unlock', pin),
+  lockOwnerSession: () => ipcRenderer.invoke('pharma:auth:lock'),
+  disableOwnerPin: (currentPin) => ipcRenderer.invoke('pharma:auth:disablePin', currentPin),
+  setOwnerAutoLockMinutes: (minutes) => ipcRenderer.invoke('pharma:auth:setAutoLock', minutes),
+
   // Backups
   getBackupDir: () => ipcRenderer.invoke('pharma:backup:dir'),
   listBackups: () => ipcRenderer.invoke('pharma:backup:list'),

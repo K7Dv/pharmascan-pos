@@ -6,6 +6,7 @@ import {
     Clock,
     Edit3,
     Layers,
+    Lock,
     Package,
     Plus,
     ScanBarcode,
@@ -60,6 +61,7 @@ export default function CounterView({
     onSelectHistoryItem,
     stats,
     scanHistory,
+    isOwnerLocked = false,
 }) {
     const visibleHistory = scanHistory.slice(0, 6);
     const scanMatchesActive = doesScanMatchProduct(lastParsedScan, activeProduct);
@@ -493,13 +495,13 @@ export default function CounterView({
                                             : 'bg-white hover:bg-[#F1F5F9] border border-[#E2E8F0] text-[#0F172A]'
                                     }`}
                                 >
-                                    <Edit3 className="w-4 h-4" /> {t.editProduct}
+                                    {isOwnerLocked ? <Lock className="w-4 h-4" /> : <Edit3 className="w-4 h-4" />} {t.editProduct}
                                 </button>
                                 <button
                                     onClick={() => setAddBatchModal({ product: activeProduct, initialBatch: null })}
                                     className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-50 border border-[#E2E8F0] text-[#0F172A] text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
                                 >
-                                    <Plus className="w-4 h-4 text-[#059669]" /> {t.addBatchBtn}
+                                    {isOwnerLocked ? <Lock className="w-4 h-4 text-[#DC2626]" /> : <Plus className="w-4 h-4 text-[#059669]" />} {t.addBatchBtn}
                                 </button>
                                 <button
                                     onClick={onClearActive}

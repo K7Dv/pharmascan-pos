@@ -1,5 +1,5 @@
 import React from 'react';
-import { Edit3, Plus, ScanBarcode, Search, Trash2 } from 'lucide-react';
+import { Edit3, Lock, Plus, ScanBarcode, Search, Trash2 } from 'lucide-react';
 import { parseScannedCode } from '../utils/scanner.js';
 import {
     formatPrice,
@@ -30,6 +30,7 @@ export default function InventoryView({
     onOpenInCounter,
     onEditProduct,
     onDeleteProduct,
+    isOwnerLocked = false,
 }) {
     return (
         <div className="space-y-5">
@@ -78,7 +79,7 @@ export default function InventoryView({
                         onClick={onAddProduct}
                         className="h-10 px-4 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs transition-colors"
                     >
-                        <Plus className="w-4 h-4" /> {t.addProduct}
+                        {isOwnerLocked ? <Lock className="w-3.5 h-3.5" /> : <Plus className="w-4 h-4" />} {t.addProduct}
                     </button>
                 </div>
             </div>
