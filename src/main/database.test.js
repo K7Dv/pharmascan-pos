@@ -1433,4 +1433,153 @@ describe('node:sqlite database controller', () => {
       expect(controller.getTodaySalesSummary('2026-12-28').saleCount).toBe(0);
     });
   });
+
+  describe('scan_history cap, DB stats, 13-month archiving, and VACUUM compaction', () => {
+    it('caps scan_history at 50 Sale + 50 non-Sale rows without touching sales tables or reports', () => {
+      controller = createDatabaseController({ dbPath, isPackaged: true });
+      controller.open();
+
+      controller.saveProductAtomic(
+        { id: 'p-cap', code: '6130009000111', name: 'Cap Med', providerPrice: 100, stock: 100 },
+        { logPurchase: false }
+      );
+
+      for (let i = 1; i <= 56; i++) {
+        const res = controller.completeSale({
+          items: [{ productId: 'p-cap', code: '6130009000111', name: 'Cap Med', unitPrice: 100, qty: 1 }],
+        });
+        expect(res.ok).toBe(true);
+      }
+
+      const history = controller.listScanHistory();
+      expect(history.filter((h) => h.format === 'Sale')).toHaveLength(50);
+      expect(controller.listSales()).toHaveLength(56);
+
+      const stats3 = controller.getPeriodStatistics(3);
+      expect(stats3.summary.salesCount).toBe(56);
+      expect(stats3.summary.totalSalesUnits).toBe(56);
+      expect(stats3.summary.totalSalesRevenue).toBe(5600);
+    });
+
+    it('archives >13m records (enforcing 13m floor), prevents multi-item double-counting, compacts via VACUUM, and stays idempotent', () => {
+      controller = createDatabaseController({ dbPath, isPackaged: true });
+      const db = controller.open();
+
+      const fixedNow = new Date(2026, 11, 28, 12, 0, 0, 0);
+      const isoAtMonthsAgo = (m) => new Date(2026, 11 - m, 10, 11, 0, 0, 0).toISOString();
+
+      const insSale = db.prepare(
+        'INSERT INTO sales (id, created_at, total, cash_given, change_due, payment_method, note) VALUES (?, ?, ?, NULL, NULL, ?, ?)'
+      );
+      const insItem = db.prepare(
+        'INSERT INTO sale_items (id, sale_id, product_id, batch_id, code, name, qty, unit_price, line_total) VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?)'
+      );
+      const insPurch = db.prepare(
+        'INSERT INTO stock_purchases (id, created_at, product_id, code, name, qty, unit_cost, line_total, source, note) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)'
+      );
+
+      // 15 months ago (2025-09): multi-item sale (2 products in 1 sale!) + purchase
+      insSale.run('s-old-multi', isoAtMonthsAgo(15), 650.5, 'cash', '');
+      insItem.run('si-old-1', 's-old-multi', 'A', 'Med A', 2, 100, 200);
+      insItem.run('si-old-2', 's-old-multi', 'B', 'Med B', 3, 150.17, 450.5);
+      insPurch.run('sp-old-1', isoAtMonthsAgo(15), 'A', 'Med A', 6, 80, 480, 'add_batch', '');
+
+      // 10 months ago (2026-02): must NOT be deleted even when requesting retentionMonths: 6
+      insSale.run('s-10m', isoAtMonthsAgo(10), 300, 'cash', '');
+      insItem.run('si-10m', 's-10m', 'A', 'Med A', 2, 150, 300);
+      insPurch.run('sp-10m', isoAtMonthsAgo(10), 'A', 'Med A', 2, 100, 200, 'quick_add', '');
+
+      // 2 months ago (2026-10): recent
+      insSale.run('s-2m', isoAtMonthsAgo(2), 500, 'cash', '');
+      insItem.run('si-2m', 's-2m', 'B', 'Med B', 5, 100, 500);
+
+      // Request 6m -> hard floor enforces 13m
+      const pruneRes = controller.pruneOldRecords({ retentionMonths: 6, nowDate: fixedNow });
+      expect(pruneRes.ok).toBe(true);
+      expect(pruneRes.retentionMonths).toBe(13);
+      expect(pruneRes.archivedMonthsCount).toBe(1);
+      expect(pruneRes.deletedSales).toBe(1);
+      expect(pruneRes.deletedPurchases).toBe(1);
+      expect(pruneRes.compacted).toBe(true);
+      expect(pruneRes.stats.prunable.salesCount).toBe(0);
+      expect(pruneRes.stats.prunable.purchasesCount).toBe(0);
+
+      // Verify monthly_stats_archive totals (NO multi-item double-counting: sales_count=1, sales_total=650.5, sales_units=5)
+      const archived = db.prepare('SELECT * FROM monthly_stats_archive ORDER BY month ASC').all();
+      expect(archived).toHaveLength(1);
+      expect(archived[0]).toMatchObject({
+        month: '2025-09',
+        sales_count: 1,
+        sales_units: 5,
+        sales_total: 650.5,
+        purchases_count: 1,
+        purchases_units: 6,
+        purchases_total: 480,
+      });
+
+      // Verify 10m and 2m raw rows remain intact while 15m raw rows are gone
+      expect(db.prepare('SELECT id FROM sales ORDER BY id ASC').all().map((r) => r.id)).toEqual([
+        's-10m',
+        's-2m',
+      ]);
+      expect(db.prepare('SELECT id FROM stock_purchases').all().map((r) => r.id)).toEqual(['sp-10m']);
+      expect(db.prepare('SELECT id FROM sale_items WHERE sale_id = ?').all('s-old-multi')).toHaveLength(0);
+
+      // Idempotency: second call deletes nothing and preserves archive
+      const second = controller.pruneOldRecords({ retentionMonths: 13, nowDate: fixedNow });
+      expect(second.deletedSales).toBe(0);
+      expect(second.deletedPurchases).toBe(0);
+      expect(db.prepare('SELECT * FROM monthly_stats_archive').all()[0].sales_total).toBe(650.5);
+
+      // 12-month period statistics still intact and expose archivedMonths
+      const s12 = controller.getPeriodStatistics(12, fixedNow);
+      expect(s12.summary).toMatchObject({
+        salesCount: 2,
+        totalSalesUnits: 7,
+        totalSalesRevenue: 800,
+        purchasesCount: 1,
+        totalPurchasesUnits: 2,
+        totalPurchasesCost: 200,
+      });
+      expect(s12.archivedMonths).toHaveLength(1);
+      expect(s12.archivedMonths[0].month).toBe('2025-09');
+    });
+
+    it('reports getDatabaseStats accurately, hides _last_prune_at from settings, and enforces Owner PIN', () => {
+      controller = createDatabaseController({ dbPath, isPackaged: true });
+      const db = controller.open();
+
+      const fixedNow = new Date(2026, 11, 28, 12, 0, 0, 0);
+      const oldIso = new Date(2025, 8, 1, 9, 0, 0, 0).toISOString();
+      db.prepare(
+        'INSERT INTO sales (id, created_at, total, cash_given, change_due, payment_method, note) VALUES (?, ?, ?, NULL, NULL, ?, ?)'
+      ).run('s-stat-old', oldIso, 120, 'cash', '');
+
+      const stats = controller.getDatabaseStats(fixedNow);
+      expect(stats.ok).toBe(true);
+      expect(stats.dbSizeBytes).toBeGreaterThan(0);
+      expect(stats.totalSizeBytes).toBeGreaterThanOrEqual(stats.dbSizeBytes);
+      expect(stats.counts.sales).toBe(1);
+      expect(stats.oldestSaleDate).toBe(oldIso);
+      expect(stats.lastPruneAt).toBeNull();
+      expect(stats.prunable.salesCount).toBe(1);
+
+      // Lock via Owner PIN
+      controller.setOwnerPin({ newPin: '1357' });
+      controller.lockOwnerSession();
+      expect(controller.getDatabaseStats(fixedNow).errorCode).toBe('OWNER_LOCKED');
+      expect(controller.pruneOldRecords({ nowDate: fixedNow }).errorCode).toBe('OWNER_LOCKED');
+
+      // Startup maintenance bypassAuth succeeds while locked
+      const autoRes = controller.pruneOldRecords({
+        retentionMonths: 13,
+        nowDate: fixedNow,
+        bypassAuth: true,
+      });
+      expect(autoRes.ok).toBe(true);
+      expect(autoRes.deletedSales).toBe(1);
+      expect(autoRes.stats.lastPruneAt).toBe(fixedNow.toISOString());
+      expect(controller.getSettings()._last_prune_at).toBeUndefined();
+    });
+  });
 });

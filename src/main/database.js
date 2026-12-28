@@ -10,6 +10,7 @@ const RESERVED_LAST_AUTO_BACKUP = '_last_auto_backup_date';
 const RESERVED_OWNER_PIN_HASH = '_owner_pin_hash';
 const RESERVED_OWNER_PIN_SALT = '_owner_pin_salt';
 const RESERVED_OWNER_AUTO_LOCK_MIN = '_owner_auto_lock_minutes';
+const RESERVED_LAST_PRUNE_AT = '_last_prune_at';
 const RESERVED_KEYS = new Set([
   RESERVED_INITIALIZED,
   RESERVED_IS_DEMO,
@@ -17,6 +18,7 @@ const RESERVED_KEYS = new Set([
   RESERVED_OWNER_PIN_HASH,
   RESERVED_OWNER_PIN_SALT,
   RESERVED_OWNER_AUTO_LOCK_MIN,
+  RESERVED_LAST_PRUNE_AT,
 ]);
 
 const EMPLOYEE_SAFE_SETTINGS = new Set(['language', 'audioEnabled']);
@@ -160,6 +162,42 @@ function insertStockPurchaseInternal(database, { productId, code, name, qty, uni
     String(note || '')
   );
   return { id, qty: cleanQty, unitCost: cleanCost, lineTotal };
+}
+
+function pruneScanHistoryInternal(database) {
+  const nonSaleRes = database
+    .prepare(`
+      DELETE FROM scan_history
+      WHERE format != 'Sale'
+        AND id NOT IN (
+          SELECT id FROM scan_history
+          WHERE format != 'Sale'
+          ORDER BY scanned_at DESC, rowid DESC
+          LIMIT 50
+        )
+    `)
+    .run();
+  const saleRes = database
+    .prepare(`
+      DELETE FROM scan_history
+      WHERE format = 'Sale'
+        AND id NOT IN (
+          SELECT id FROM scan_history
+          WHERE format = 'Sale'
+          ORDER BY scanned_at DESC, rowid DESC
+          LIMIT 50
+        )
+    `)
+    .run();
+  return Number(nonSaleRes.changes || 0) + Number(saleRes.changes || 0);
+}
+
+function safeStatFileSize(filePath) {
+  try {
+    return Number(fs.statSync(filePath).size || 0);
+  } catch {
+    return 0;
+  }
 }
 
 function parseImportRow(raw) {
@@ -1407,16 +1445,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
         Date.now()
       );
 
-      db.exec(`
-        DELETE FROM scan_history
-        WHERE format != 'Sale'
-          AND id NOT IN (
-            SELECT id FROM scan_history
-            WHERE format != 'Sale'
-            ORDER BY scanned_at DESC, rowid DESC
-            LIMIT 50
-          )
-      `);
+      pruneScanHistoryInternal(db);
       markInitialized(db);
     });
 
@@ -1712,6 +1741,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
         `)
         .run(makeId('sh-sale'), label, saleId, total, hhmm, now.getTime());
 
+      pruneScanHistoryInternal(database);
       markInitialized(database);
       database.exec('COMMIT');
     } catch (err) {
@@ -2369,6 +2399,209 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
     };
   }
 
+  function countPrunableRecords(retentionMonths = 13, nowDate = new Date()) {
+    const safeMonths = Math.max(13, Math.floor(Number(retentionMonths) || 13));
+    const parsedNow = nowDate instanceof Date ? new Date(nowDate.getTime()) : new Date(nowDate);
+    const now = Number.isNaN(parsedNow.getTime()) ? new Date() : parsedNow;
+    const cutoffDateObj = subtractLocalMonths(now, safeMonths);
+    const cutoffIso = cutoffDateObj.toISOString();
+    const database = getDb();
+    const salesCount = Number(
+      database.prepare('SELECT COUNT(*) AS cnt FROM sales WHERE created_at < ?').get(cutoffIso).cnt || 0
+    );
+    const purchasesCount = Number(
+      database
+        .prepare('SELECT COUNT(*) AS cnt FROM stock_purchases WHERE created_at < ?')
+        .get(cutoffIso).cnt || 0
+    );
+    return {
+      retentionMonths: safeMonths,
+      cutoffDate: formatLocalDateStamp(cutoffDateObj),
+      cutoffIso,
+      salesCount,
+      purchasesCount,
+    };
+  }
+
+  function getDatabaseStatsInternal(nowDate = new Date()) {
+    const database = getDb();
+    const dbSizeBytes = safeStatFileSize(dbPath);
+    const walSizeBytes = safeStatFileSize(`${dbPath}-wal`);
+    const countTable = (tableName) =>
+      Number(database.prepare(`SELECT COUNT(*) AS cnt FROM ${tableName}`).get().cnt || 0);
+    const oldestSaleRow = database.prepare('SELECT MIN(created_at) AS min_dt FROM sales').get();
+    const oldestPurchaseRow = database
+      .prepare('SELECT MIN(created_at) AS min_dt FROM stock_purchases')
+      .get();
+    const lastPruneRaw = getSettingRaw(database, RESERVED_LAST_PRUNE_AT, '');
+    return {
+      dbSizeBytes,
+      walSizeBytes,
+      totalSizeBytes: dbSizeBytes + walSizeBytes,
+      counts: {
+        products: countTable('products'),
+        batches: countTable('batches'),
+        sales: countTable('sales'),
+        saleItems: countTable('sale_items'),
+        stockPurchases: countTable('stock_purchases'),
+        scanHistory: countTable('scan_history'),
+        archivedMonths: countTable('monthly_stats_archive'),
+      },
+      oldestSaleDate: oldestSaleRow?.min_dt || null,
+      oldestPurchaseDate: oldestPurchaseRow?.min_dt || null,
+      lastPruneAt: lastPruneRaw || null,
+      prunable: countPrunableRecords(13, nowDate),
+    };
+  }
+
+  function getDatabaseStats(nowDate = new Date()) {
+    if (!isOwnerUnlocked()) return ownerLockedFailure();
+    touchOwnerActivity();
+    return {
+      ok: true,
+      ...getDatabaseStatsInternal(nowDate),
+    };
+  }
+
+  function pruneOldRecords({
+    retentionMonths = 13,
+    nowDate = new Date(),
+    forceCompact = false,
+    bypassAuth = false,
+  } = {}) {
+    if (!bypassAuth && !isOwnerUnlocked()) return ownerLockedFailure();
+    const safeMonths = Math.max(13, Math.floor(Number(retentionMonths) || 13));
+    const parsedNow = nowDate instanceof Date ? new Date(nowDate.getTime()) : new Date(nowDate);
+    const now = Number.isNaN(parsedNow.getTime()) ? new Date() : parsedNow;
+    const cutoffDateObj = subtractLocalMonths(now, safeMonths);
+    const cutoffIso = cutoffDateObj.toISOString();
+    const nowIso = now.toISOString();
+    const database = getDb();
+
+    let archivedMonthsCount = 0;
+    let deletedSales = 0;
+    let deletedPurchases = 0;
+    let deletedScanHistory = 0;
+
+    withTransaction(database, () => {
+      // Read sales directly (no raw JOIN double-counting) for sales_count and sales_total
+      const oldSales = database
+        .prepare('SELECT id, created_at, total FROM sales WHERE created_at < ?')
+        .all(cutoffIso);
+      // Read sale_items separately alongside parent sale's created_at for exact monthly sales_units
+      const oldSaleItems = database
+        .prepare(`
+          SELECT si.qty, s.created_at
+          FROM sale_items si
+          JOIN sales s ON s.id = si.sale_id
+          WHERE s.created_at < ?
+        `)
+        .all(cutoffIso);
+      const oldPurchases = database
+        .prepare('SELECT created_at, qty, line_total FROM stock_purchases WHERE created_at < ?')
+        .all(cutoffIso);
+
+      const monthlyMap = new Map();
+      const getOrCreate = (monthKey) => {
+        let entry = monthlyMap.get(monthKey);
+        if (!entry) {
+          entry = {
+            month: monthKey,
+            salesCount: 0,
+            salesUnits: 0,
+            salesTotal: 0,
+            purchasesCount: 0,
+            purchasesUnits: 0,
+            purchasesTotal: 0,
+          };
+          monthlyMap.set(monthKey, entry);
+        }
+        return entry;
+      };
+
+      for (const s of oldSales) {
+        const m = getOrCreate(formatLocalYearMonth(new Date(s.created_at)));
+        m.salesCount += 1;
+        m.salesTotal = roundMoney(m.salesTotal + Number(s.total || 0));
+      }
+      for (const si of oldSaleItems) {
+        const m = getOrCreate(formatLocalYearMonth(new Date(si.created_at)));
+        m.salesUnits += Number(si.qty || 0);
+      }
+      for (const sp of oldPurchases) {
+        const m = getOrCreate(formatLocalYearMonth(new Date(sp.created_at)));
+        m.purchasesCount += 1;
+        m.purchasesUnits += Number(sp.qty || 0);
+        m.purchasesTotal = roundMoney(m.purchasesTotal + Number(sp.line_total || 0));
+      }
+
+      const upsertArchiveStmt = database.prepare(`
+        INSERT INTO monthly_stats_archive (
+          month, sales_count, sales_units, sales_total,
+          purchases_count, purchases_units, purchases_total, archived_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(month) DO UPDATE SET
+          sales_count = sales_count + excluded.sales_count,
+          sales_units = sales_units + excluded.sales_units,
+          sales_total = ROUND(sales_total + excluded.sales_total, 2),
+          purchases_count = purchases_count + excluded.purchases_count,
+          purchases_units = purchases_units + excluded.purchases_units,
+          purchases_total = ROUND(purchases_total + excluded.purchases_total, 2),
+          archived_at = excluded.archived_at
+      `);
+
+      for (const m of monthlyMap.values()) {
+        upsertArchiveStmt.run(
+          m.month,
+          m.salesCount,
+          m.salesUnits,
+          m.salesTotal,
+          m.purchasesCount,
+          m.purchasesUnits,
+          m.purchasesTotal,
+          nowIso
+        );
+      }
+      archivedMonthsCount = monthlyMap.size;
+
+      deletedSales = Number(
+        database.prepare('DELETE FROM sales WHERE created_at < ?').run(cutoffIso).changes || 0
+      );
+      deletedPurchases = Number(
+        database
+          .prepare('DELETE FROM stock_purchases WHERE created_at < ?')
+          .run(cutoffIso).changes || 0
+      );
+      deletedScanHistory = pruneScanHistoryInternal(database);
+      setSettingRaw(database, RESERVED_LAST_PRUNE_AT, nowIso);
+      markInitialized(database);
+    });
+
+    let compacted = false;
+    if (deletedSales > 0 || deletedPurchases > 0 || deletedScanHistory > 0 || forceCompact) {
+      database.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+      database.exec('VACUUM;');
+      database.exec('PRAGMA optimize;');
+      compacted = true;
+    }
+
+    if (!bypassAuth) {
+      touchOwnerActivity();
+    }
+
+    return {
+      ok: true,
+      retentionMonths: safeMonths,
+      cutoffDate: formatLocalDateStamp(cutoffDateObj),
+      archivedMonthsCount,
+      deletedSales,
+      deletedPurchases,
+      deletedScanHistory,
+      compacted,
+      stats: getDatabaseStatsInternal(now),
+    };
+  }
+
   function getAllState() {
     return {
       products: listProducts(),
@@ -2417,6 +2650,9 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
     completeSale,
     getTodaySalesSummary,
     getPeriodStatistics,
+    countPrunableRecords,
+    getDatabaseStats,
+    pruneOldRecords,
     getSettings,
     saveSettings,
     getDemoFlag,

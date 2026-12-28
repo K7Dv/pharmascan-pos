@@ -41,6 +41,28 @@ async function runDailyBackupIfNeeded() {
   }
 }
 
+async function runAutoPruneIfNeeded() {
+  if (!dbController) return;
+  try {
+    const prunable = dbController.countPrunableRecords(13);
+    if (prunable.salesCount <= 0 && prunable.purchasesCount <= 0) {
+      return;
+    }
+    const safety = await createBackup(dbController.getDb(), getBackupDir(), {
+      prefix: 'pharmascan-pre-prune',
+      includeTime: true,
+      maxKeep: DEFAULT_MAX_BACKUPS,
+    });
+    if (!safety?.ok) {
+      console.error('[PharmaScan] Pre-prune safety backup failed; skipping auto-prune.');
+      return;
+    }
+    dbController.pruneOldRecords({ retentionMonths: 13, bypassAuth: true });
+  } catch (err) {
+    console.error('[PharmaScan] Startup auto-prune failed:', err);
+  }
+}
+
 function registerIpcHandlers() {
   ipcMain.handle('pharma:state:getAll', () => dbController.getAllState());
 
@@ -123,6 +145,40 @@ function registerIpcHandlers() {
   ipcMain.handle('pharma:backup:restoreJson', (_e, snapshot) =>
     dbController.restoreJsonState(snapshot)
   );
+  ipcMain.handle('pharma:db:stats', () => dbController.getDatabaseStats());
+  ipcMain.handle('pharma:db:prune', async (_e, options = {}) => {
+    if (!dbController.isOwnerUnlocked()) {
+      return {
+        ok: false,
+        errorCode: 'OWNER_LOCKED',
+        message: 'Owner PIN required',
+        ownerAuth: dbController.getOwnerAuthStatus(),
+      };
+    }
+    const safeMonths = Math.max(13, Math.floor(Number(options?.retentionMonths) || 13));
+    const prunable = dbController.countPrunableRecords(safeMonths);
+    let safety = null;
+    if (prunable.salesCount > 0 || prunable.purchasesCount > 0) {
+      safety = await createBackup(dbController.getDb(), getBackupDir(), {
+        prefix: 'pharmascan-pre-prune',
+        includeTime: true,
+        maxKeep: DEFAULT_MAX_BACKUPS,
+      });
+      if (!safety?.ok) {
+        return {
+          ok: false,
+          errorCode: 'BACKUP_FAILED',
+          message: safety?.error || 'Could not create pre-prune safety backup',
+        };
+      }
+    }
+    const res = dbController.pruneOldRecords({
+      retentionMonths: safeMonths,
+      forceCompact: Boolean(options?.forceCompact),
+      bypassAuth: false,
+    });
+    return { ...res, safetyBackup: safety?.fileName || null };
+  });
   ipcMain.handle('pharma:backup:restore', async (_e, explicitPath) => {
     if (!dbController.isOwnerUnlocked()) {
       return {
@@ -233,6 +289,7 @@ if (!gotLock) {
   createWindow();
 
     await runDailyBackupIfNeeded();
+    await runAutoPruneIfNeeded();
     dailyBackupTimer = setInterval(() => {
       runDailyBackupIfNeeded();
     }, 60 * 60 * 1000);

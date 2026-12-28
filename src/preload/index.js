@@ -66,4 +66,8 @@ contextBridge.exposeInMainWorld('pharmaAPI', {
   backupNow: () => ipcRenderer.invoke('pharma:backup:now'),
   restoreBackup: (explicitPath) => ipcRenderer.invoke('pharma:backup:restore', explicitPath),
   restoreJsonState: (snapshot) => ipcRenderer.invoke('pharma:backup:restoreJson', snapshot),
+
+  // Database Maintenance
+  getDatabaseStats: () => ipcRenderer.invoke('pharma:db:stats'),
+  pruneOldRecords: (options) => ipcRenderer.invoke('pharma:db:prune', options || {}),
 });
