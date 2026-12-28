@@ -80,6 +80,9 @@ function registerIpcHandlers() {
   ipcMain.handle('pharma:sales:todaySummary', (_e, localDateStr) =>
     dbController.getTodaySalesSummary(localDateStr)
   );
+  ipcMain.handle('pharma:stats:period', (_e, months) =>
+    dbController.getPeriodStatistics(months)
+  );
 
   ipcMain.handle('pharma:history:list', () => dbController.listScanHistory());
   ipcMain.handle('pharma:history:save', (_e, items) => dbController.saveScanHistory(items));

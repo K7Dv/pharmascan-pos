@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld('pharmaAPI', {
   completeSale: (payload) => ipcRenderer.invoke('pharma:sales:complete', payload),
   getTodaySalesSummary: (localDateStr) =>
     ipcRenderer.invoke('pharma:sales:todaySummary', localDateStr),
+  getPeriodStatistics: (months) => ipcRenderer.invoke('pharma:stats:period', months),
 
   // Scan History
   listScanHistory: () => ipcRenderer.invoke('pharma:history:list'),

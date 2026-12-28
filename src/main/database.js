@@ -103,6 +103,65 @@ function formatLocalDate(date = new Date()) {
   return `${y}-${m}-${d}`;
 }
 
+function formatLocalDateStamp(date = new Date()) {
+  return formatLocalDate(date);
+}
+
+function formatLocalYearMonth(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+}
+
+function subtractLocalMonths(baseDate, months) {
+  const year = baseDate.getFullYear();
+  const month = baseDate.getMonth();
+  const day = baseDate.getDate();
+  const targetFirst = new Date(year, month - months, 1, 0, 0, 0, 0);
+  const lastDay = new Date(targetFirst.getFullYear(), targetFirst.getMonth() + 1, 0).getDate();
+  return new Date(targetFirst.getFullYear(), targetFirst.getMonth(), Math.min(day, lastDay), 0, 0, 0, 0);
+}
+
+function resolvePurchaseUnitCost(productLike, explicitUnitCost = null) {
+  const parseNonNeg = (val) => {
+    if (val === null || val === undefined || val === '') return null;
+    const num = Number(val);
+    if (!Number.isFinite(num) || num < 0) return null;
+    return roundMoney(num);
+  };
+  const explicit = parseNonNeg(explicitUnitCost);
+  if (explicit !== null) return explicit;
+  const purchase = parseNonNeg(productLike?.purchasePrice ?? productLike?.purchase_price);
+  if (purchase !== null) return purchase;
+  const provider = parseNonNeg(productLike?.providerPrice ?? productLike?.provider_price);
+  if (provider !== null) return provider;
+  return 0;
+}
+
+function insertStockPurchaseInternal(database, { productId, code, name, qty, unitCost, source, note = '', createdAt }) {
+  const cleanQty = clampStockInt(qty);
+  if (cleanQty <= 0) return null;
+  const cleanCost = roundMoney(Math.max(0, toFiniteNumber(unitCost, 0)));
+  const lineTotal = roundMoney(cleanQty * cleanCost);
+  const id = makeId('sp');
+  database.prepare(`
+    INSERT INTO stock_purchases (id, created_at, product_id, code, name, qty, unit_cost, line_total, source, note)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    id,
+    String(createdAt || new Date().toISOString()),
+    productId ? String(productId) : null,
+    String(code || '').trim(),
+    String(name || '').trim(),
+    cleanQty,
+    cleanCost,
+    lineTotal,
+    String(source || 'manual'),
+    String(note || '')
+  );
+  return { id, qty: cleanQty, unitCost: cleanCost, lineTotal };
+}
+
 function parseImportRow(raw) {
   const code = String(raw?.code || '').trim();
   const name = String(raw?.name || '').trim();
@@ -365,11 +424,41 @@ function ensureSchema(db) {
       value TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS stock_purchases (
+      id TEXT PRIMARY KEY,
+      created_at TEXT NOT NULL,
+      product_id TEXT,
+      code TEXT NOT NULL DEFAULT '',
+      name TEXT NOT NULL,
+      qty REAL NOT NULL DEFAULT 0,
+      unit_cost REAL NOT NULL DEFAULT 0,
+      line_total REAL NOT NULL DEFAULT 0,
+      source TEXT NOT NULL DEFAULT 'manual',
+      note TEXT NOT NULL DEFAULT '',
+      FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS monthly_stats_archive (
+      month TEXT PRIMARY KEY,
+      sales_count INTEGER NOT NULL DEFAULT 0,
+      sales_units REAL NOT NULL DEFAULT 0,
+      sales_total REAL NOT NULL DEFAULT 0,
+      purchases_count INTEGER NOT NULL DEFAULT 0,
+      purchases_units REAL NOT NULL DEFAULT 0,
+      purchases_total REAL NOT NULL DEFAULT 0,
+      archived_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_products_code ON products(code);
     CREATE INDEX IF NOT EXISTS idx_products_dci ON products(dci);
     CREATE INDEX IF NOT EXISTS idx_batches_expiry_date ON batches(expiry_date);
     CREATE INDEX IF NOT EXISTS idx_batches_product_id ON batches(product_id);
     CREATE INDEX IF NOT EXISTS idx_sale_items_sale_id ON sale_items(sale_id);
+    CREATE INDEX IF NOT EXISTS idx_sales_created_at ON sales(created_at);
+    CREATE INDEX IF NOT EXISTS idx_sale_items_product_id ON sale_items(product_id);
+    CREATE INDEX IF NOT EXISTS idx_stock_purchases_created_at ON stock_purchases(created_at);
+    CREATE INDEX IF NOT EXISTS idx_stock_purchases_product_id ON stock_purchases(product_id);
+    CREATE INDEX IF NOT EXISTS idx_scan_history_scanned_at ON scan_history(scanned_at);
   `);
 
   // Idempotent migration for existing databases created before Stage 2
@@ -959,7 +1048,10 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
 
     const id = String(product.id || makeId('p'));
     withTransaction(getDb(), () => {
+      const existingRow = db.prepare('SELECT id, stock FROM products WHERE id = ?').get(id);
+      const prevStock = existingRow ? clampStockInt(existingRow.stock) : 0;
       const initialStock = clampStockInt(product.stock);
+      const nowIso = String(product.updatedAt || new Date().toISOString());
       upsertProductStmt().run(
         id,
         cleanCode,
@@ -975,12 +1067,25 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
         initialStock,
         String(product.source || 'manual'),
         String(product.notes || ''),
-        String(product.updatedAt || new Date().toISOString())
+        nowIso
       );
       if (Array.isArray(product.batches)) {
         replaceProductBatchesInternal(id, product.batches);
       }
-      syncProductStockInternal(id, initialStock);
+      const nextStock = syncProductStockInternal(id, initialStock);
+      if (options.logPurchase !== false && nextStock > prevStock) {
+        const savedRow = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
+        insertStockPurchaseInternal(db, {
+          productId: id,
+          code: savedRow.code,
+          name: savedRow.name,
+          qty: nextStock - prevStock,
+          unitCost: resolvePurchaseUnitCost(savedRow, options.unitCost),
+          source: existingRow ? 'edit_restock' : 'quick_add',
+          note: String(options.purchaseNote || ''),
+          createdAt: nowIso,
+        });
+      }
       if (options.clearDemoFlag === true) {
         setSettingRaw(db, RESERVED_IS_DEMO, false);
       }
@@ -1029,12 +1134,13 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
     let insertedRow = null;
     let notFound = false;
     withTransaction(getDb(), () => {
-      const exists = db.prepare('SELECT id FROM products WHERE id = ?').get(cleanPid);
-      if (!exists) {
+      const productRow = db.prepare('SELECT * FROM products WHERE id = ?').get(cleanPid);
+      if (!productRow) {
         notFound = true;
         return;
       }
       const batchId = String(batchData?.id || makeId('b'));
+      const nowIso = new Date().toISOString();
       db.prepare(`
         INSERT INTO batches (id, product_id, lot, expiry_date, serial, qty)
         VALUES (?, ?, ?, ?, ?, ?)
@@ -1047,10 +1153,16 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
         qty
       );
       syncProductStockInternal(cleanPid, 0);
-      db.prepare('UPDATE products SET updated_at = ? WHERE id = ?').run(
-        new Date().toISOString(),
-        cleanPid
-      );
+      insertStockPurchaseInternal(db, {
+        productId: cleanPid,
+        code: productRow.code,
+        name: productRow.name,
+        qty,
+        unitCost: resolvePurchaseUnitCost(productRow, batchData?.unitCost),
+        source: 'add_batch',
+        createdAt: nowIso,
+      });
+      db.prepare('UPDATE products SET updated_at = ? WHERE id = ?').run(nowIso, cleanPid);
       markInitialized(db);
       insertedRow = db.prepare('SELECT * FROM batches WHERE id = ?').get(batchId);
     });
@@ -1098,10 +1210,22 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
         db.prepare('UPDATE batches SET qty = ? WHERE id = ?').run(newQty, cleanBid);
       }
       syncProductStockInternal(batch.product_id, 0);
-      db.prepare('UPDATE products SET updated_at = ? WHERE id = ?').run(
-        new Date().toISOString(),
-        batch.product_id
-      );
+      const nowIso = new Date().toISOString();
+      if (delta > 0) {
+        const productRow = db.prepare('SELECT * FROM products WHERE id = ?').get(batch.product_id);
+        if (productRow) {
+          insertStockPurchaseInternal(db, {
+            productId: batch.product_id,
+            code: productRow.code,
+            name: productRow.name,
+            qty: delta,
+            unitCost: resolvePurchaseUnitCost(productRow),
+            source: 'batch_adjust',
+            createdAt: nowIso,
+          });
+        }
+      }
+      db.prepare('UPDATE products SET updated_at = ? WHERE id = ?').run(nowIso, batch.product_id);
       markInitialized(db);
     });
 
@@ -1137,7 +1261,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
     let newStock = 0;
 
     withTransaction(getDb(), () => {
-      const product = db.prepare('SELECT id, stock FROM products WHERE id = ?').get(cleanPid);
+      const product = db.prepare('SELECT * FROM products WHERE id = ?').get(cleanPid);
       if (!product) {
         failure = { errorCode: 'PRODUCT_NOT_FOUND', message: 'Product not found' };
         return;
@@ -1155,11 +1279,23 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
         return;
       }
       newStock = Math.max(0, clampStockInt(product.stock) + delta);
+      const nowIso = new Date().toISOString();
       db.prepare('UPDATE products SET stock = ?, updated_at = ? WHERE id = ?').run(
         newStock,
-        new Date().toISOString(),
+        nowIso,
         cleanPid
       );
+      if (delta > 0) {
+        insertStockPurchaseInternal(db, {
+          productId: cleanPid,
+          code: product.code,
+          name: product.name,
+          qty: delta,
+          unitCost: resolvePurchaseUnitCost(product),
+          source: 'stock_adjust',
+          createdAt: nowIso,
+        });
+      }
       markInitialized(db);
     });
 
@@ -1993,23 +2129,41 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
           newCount++;
         }
 
+        let addedQty = 0;
         if ((lot || expiryDate) && stockVal > 0) {
           const existingBatch = lot
             ? findBatchByLotStmt.get(targetProduct.id, lot)
             : findBatchEmptyLotStmt.get(targetProduct.id, expiryDate);
           if (!existingBatch) {
             insertBatchStmt.run(makeId('b-imp'), targetProduct.id, lot, expiryDate, serial, stockVal);
+            addedQty = stockVal;
           } else if (isExisting && stockMode === 'add') {
             incBatchQtyStmt.run(stockVal, existingBatch.id);
+            addedQty = stockVal;
           }
         } else if (isExisting && stockMode === 'add' && !lot && !expiryDate && stockVal > 0) {
           const activeCnt = Number(countActiveBatchesStmt.get(targetProduct.id).cnt || 0);
           if (activeCnt === 0) {
             targetProduct = { ...targetProduct, stock: clampStockInt(targetProduct.stock) + stockVal };
+            addedQty = stockVal;
           }
         }
 
         const syncedStock = syncProductStockInternal(targetProduct.id, targetProduct.stock);
+        if (!isExisting) {
+          addedQty = syncedStock;
+        }
+        if (addedQty > 0) {
+          insertStockPurchaseInternal(db, {
+            productId: targetProduct.id,
+            code: targetProduct.code,
+            name: targetProduct.name,
+            qty: addedQty,
+            unitCost: resolvePurchaseUnitCost(targetProduct),
+            source: 'supplier_import',
+            createdAt: nowIso,
+          });
+        }
         targetProduct = { ...targetProduct, stock: syncedStock };
         indexProduct(targetProduct);
       }
@@ -2026,6 +2180,192 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
       customPreserved,
       invalidCount,
       state: getAllState(),
+    };
+  }
+
+  function getPeriodStatistics(months, nowDate = new Date()) {
+    if (!isOwnerUnlocked()) return ownerLockedFailure();
+    const validMonths = new Set([3, 6, 12]);
+    if (typeof months !== 'number' || !Number.isInteger(months) || !validMonths.has(months)) {
+      return {
+        ok: false,
+        errorCode: 'INVALID_PERIOD',
+        message: 'Period must be 3, 6, or 12 months',
+      };
+    }
+
+    const now = nowDate instanceof Date && !Number.isNaN(nowDate.getTime()) ? nowDate : new Date();
+    const startDateObj = subtractLocalMonths(now, months);
+    const endExclusiveObj = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 0);
+    const startIso = startDateObj.toISOString();
+    const endIso = endExclusiveObj.toISOString();
+    const database = getDb();
+
+    // Query sales directly (never JOIN-inflated) for exact salesCount and salesTotal
+    const salesRows = database
+      .prepare('SELECT id, created_at, total FROM sales WHERE created_at >= ? AND created_at < ?')
+      .all(startIso, endIso);
+    // Query sale_items separately for unit totals and per-product breakdowns
+    const saleItemRows = database
+      .prepare(`
+        SELECT si.product_id, si.code, si.name, si.qty, si.line_total, s.created_at
+        FROM sale_items si
+        JOIN sales s ON s.id = si.sale_id
+        WHERE s.created_at >= ? AND s.created_at < ?
+      `)
+      .all(startIso, endIso);
+    const purchaseRows = database
+      .prepare('SELECT * FROM stock_purchases WHERE created_at >= ? AND created_at < ?')
+      .all(startIso, endIso);
+
+    const liveProductsMap = new Map();
+    for (const p of database.prepare('SELECT id, code, name FROM products').all()) {
+      liveProductsMap.set(p.id, p);
+    }
+
+    const monthlyMap = new Map();
+    const getOrCreateMonth = (monthKey) => {
+      let entry = monthlyMap.get(monthKey);
+      if (!entry) {
+        entry = {
+          month: monthKey,
+          salesCount: 0,
+          salesUnits: 0,
+          salesTotal: 0,
+          purchasesCount: 0,
+          purchasesUnits: 0,
+          purchasesTotal: 0,
+          net: 0,
+        };
+        monthlyMap.set(monthKey, entry);
+      }
+      return entry;
+    };
+
+    const productMap = new Map();
+    const getOrCreateProduct = (row) => {
+      const pid = row.product_id || null;
+      const live = pid ? liveProductsMap.get(pid) : null;
+      const rawCode = String(row.code || '').trim();
+      const rawName = String(row.name || '').trim();
+      const key = pid
+        ? `id:${pid}`
+        : rawCode
+          ? `code:${rawCode.toLowerCase()}`
+          : `name:${rawName.toLowerCase()}`;
+      let entry = productMap.get(key);
+      if (!entry) {
+        entry = {
+          key,
+          productId: pid,
+          code: live ? live.code : rawCode,
+          name: live ? live.name : rawName,
+          isDeleted: Boolean(!live),
+          qtyBought: 0,
+          totalBought: 0,
+          avgBuyPrice: 0,
+          qtySold: 0,
+          totalSold: 0,
+          avgSellPrice: 0,
+          net: 0,
+        };
+        productMap.set(key, entry);
+      }
+      return entry;
+    };
+
+    const salesCount = salesRows.length;
+    let totalSalesRevenue = 0;
+    for (const s of salesRows) {
+      const saleTotal = Number(s.total || 0);
+      totalSalesRevenue = roundMoney(totalSalesRevenue + saleTotal);
+      const m = getOrCreateMonth(formatLocalYearMonth(new Date(s.created_at)));
+      m.salesCount += 1;
+      m.salesTotal = roundMoney(m.salesTotal + saleTotal);
+    }
+
+    let totalSalesUnits = 0;
+    for (const si of saleItemRows) {
+      const qty = Number(si.qty || 0);
+      const lineTotal = Number(si.line_total || 0);
+      totalSalesUnits += qty;
+      const m = getOrCreateMonth(formatLocalYearMonth(new Date(si.created_at)));
+      m.salesUnits += qty;
+      const p = getOrCreateProduct(si);
+      p.qtySold += qty;
+      p.totalSold = roundMoney(p.totalSold + lineTotal);
+    }
+
+    const purchasesCount = purchaseRows.length;
+    let totalPurchasesUnits = 0;
+    let totalPurchasesCost = 0;
+    for (const sp of purchaseRows) {
+      const qty = Number(sp.qty || 0);
+      const lineTotal = Number(sp.line_total || 0);
+      totalPurchasesUnits += qty;
+      totalPurchasesCost = roundMoney(totalPurchasesCost + lineTotal);
+      const m = getOrCreateMonth(formatLocalYearMonth(new Date(sp.created_at)));
+      m.purchasesCount += 1;
+      m.purchasesUnits += qty;
+      m.purchasesTotal = roundMoney(m.purchasesTotal + lineTotal);
+      const p = getOrCreateProduct(sp);
+      p.qtyBought += qty;
+      p.totalBought = roundMoney(p.totalBought + lineTotal);
+    }
+
+    const products = Array.from(productMap.values())
+      .map((p) => ({
+        ...p,
+        avgBuyPrice: p.qtyBought > 0 ? roundMoney(p.totalBought / p.qtyBought) : 0,
+        avgSellPrice: p.qtySold > 0 ? roundMoney(p.totalSold / p.qtySold) : 0,
+        net: roundMoney(p.totalSold - p.totalBought),
+      }))
+      .sort(
+        (a, b) =>
+          b.totalSold - a.totalSold ||
+          b.totalBought - a.totalBought ||
+          a.name.localeCompare(b.name)
+      );
+
+    const monthlyBreakdown = Array.from(monthlyMap.values())
+      .map((m) => ({
+        ...m,
+        net: roundMoney(m.salesTotal - m.purchasesTotal),
+      }))
+      .sort((a, b) => a.month.localeCompare(b.month));
+
+    const archivedMonths = database
+      .prepare('SELECT * FROM monthly_stats_archive ORDER BY month DESC')
+      .all()
+      .map((r) => ({
+        month: r.month,
+        salesCount: Number(r.sales_count || 0),
+        salesUnits: Number(r.sales_units || 0),
+        salesTotal: Number(r.sales_total || 0),
+        purchasesCount: Number(r.purchases_count || 0),
+        purchasesUnits: Number(r.purchases_units || 0),
+        purchasesTotal: Number(r.purchases_total || 0),
+        archivedAt: r.archived_at,
+      }));
+
+    touchOwnerActivity();
+    return {
+      ok: true,
+      months,
+      startDate: formatLocalDateStamp(startDateObj),
+      endDate: formatLocalDateStamp(now),
+      summary: {
+        salesCount,
+        totalSalesUnits,
+        totalSalesRevenue,
+        purchasesCount,
+        totalPurchasesUnits,
+        totalPurchasesCost,
+        netBalance: roundMoney(totalSalesRevenue - totalPurchasesCost),
+      },
+      products,
+      monthlyBreakdown,
+      archivedMonths,
     };
   }
 
@@ -2076,6 +2416,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
     listSales,
     completeSale,
     getTodaySalesSummary,
+    getPeriodStatistics,
     getSettings,
     saveSettings,
     getDemoFlag,

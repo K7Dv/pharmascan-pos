@@ -1172,4 +1172,265 @@ describe('node:sqlite database controller', () => {
       });
     });
   });
+
+  describe('stock purchases ledger & 3/6/12-month period statistics', () => {
+    it('creates stock_purchases, monthly_stats_archive tables and all 5 reporting indexes', () => {
+      controller = createDatabaseController({ dbPath, isPackaged: true });
+      const db = controller.open();
+
+      const tables = new Set(
+        db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((r) => r.name)
+      );
+      expect(tables.has('stock_purchases')).toBe(true);
+      expect(tables.has('monthly_stats_archive')).toBe(true);
+
+      const indexes = new Set(
+        db.prepare("SELECT name FROM sqlite_master WHERE type='index'").all().map((r) => r.name)
+      );
+      expect(indexes.has('idx_sales_created_at')).toBe(true);
+      expect(indexes.has('idx_sale_items_product_id')).toBe(true);
+      expect(indexes.has('idx_stock_purchases_created_at')).toBe(true);
+      expect(indexes.has('idx_stock_purchases_product_id')).toBe(true);
+      expect(indexes.has('idx_scan_history_scanned_at')).toBe(true);
+    });
+
+    it('auto-logs stock-in purchases accurately with purchasePrice -> providerPrice fallback and avoids phantom logs', () => {
+      controller = createDatabaseController({ dbPath, isPackaged: true });
+      const db = controller.open();
+
+      const getPurchases = () =>
+        db.prepare('SELECT * FROM stock_purchases ORDER BY rowid ASC').all();
+
+      // 1) saveProductAtomic uses purchasePrice when set
+      controller.saveProductAtomic({
+        id: 'p-pp',
+        code: '6130003000111',
+        name: 'With Purchase Price',
+        purchasePrice: 120.5,
+        providerPrice: 180,
+        stock: 4,
+      });
+      // 2) saveProductAtomic falls back to providerPrice when purchasePrice is null
+      controller.saveProductAtomic({
+        id: 'p-fb',
+        code: '6130003000222',
+        name: 'Fallback Price',
+        purchasePrice: null,
+        providerPrice: 250,
+        stock: 2,
+      });
+
+      // Restock edit upward (+3 -> 5) logs edit_restock; downward (-2 -> 3) does NOT log
+      controller.saveProductAtomic({
+        id: 'p-fb',
+        code: '6130003000222',
+        name: 'Fallback Price',
+        purchasePrice: null,
+        providerPrice: 250,
+        stock: 5,
+      });
+      controller.saveProductAtomic({
+        id: 'p-fb',
+        code: '6130003000222',
+        name: 'Fallback Price',
+        purchasePrice: null,
+        providerPrice: 250,
+        stock: 3,
+      });
+
+      // 3) addBatchAtomic (with explicit unitCost override) + adjustBatchQtyAtomic (+ logs, - does not)
+      const bAdd = controller.addBatchAtomic('p-pp', {
+        id: 'b-sp-1',
+        lot: 'SP-L1',
+        expiry: '2028-05-01',
+        qty: 6,
+        unitCost: 110,
+      });
+      expect(bAdd.ok).toBe(true);
+      expect(controller.adjustBatchQtyAtomic('b-sp-1', 2).ok).toBe(true);
+      expect(controller.adjustBatchQtyAtomic('b-sp-1', -1).ok).toBe(true);
+
+      // 4) adjustProductStockAtomic (+ logs, - does not)
+      expect(controller.adjustProductStockAtomic('p-fb', 4).ok).toBe(true);
+      expect(controller.adjustProductStockAtomic('p-fb', -2).ok).toBe(true);
+
+      // 5) importProductsUpsert: new product, existing batched w/ lot add, existing batched w/o lot (NO phantom!), existing unbatched w/o lot add
+      controller.importProductsUpsert(
+        [
+          { code: '6130003000333', name: 'New Imported', providerPrice: 400, purchasePrice: 300, stock: 5 },
+          { code: '6130003000111', name: 'With Purchase Price', providerPrice: 180, lot: 'SP-L1', expiry: '2028-05-01', stock: 3 },
+          // Existing batched product with NO lot and NO expiry -> MUST NOT log phantom purchase!
+          { code: '6130003000111', name: 'With Purchase Price', providerPrice: 180, stock: 99 },
+          // Existing unbatched product with NO lot and NO expiry -> increments stock and logs!
+          { code: '6130003000222', name: 'Fallback Price', providerPrice: 250, stock: 2 },
+        ],
+        { stockMode: 'add' }
+      );
+
+      const rows = getPurchases();
+      expect(rows.map((r) => ({ src: r.source, code: r.code, qty: r.qty, cost: r.unit_cost, total: r.line_total }))).toEqual([
+        { src: 'quick_add', code: '6130003000111', qty: 4, cost: 120.5, total: 482 },
+        { src: 'quick_add', code: '6130003000222', qty: 2, cost: 250, total: 500 },
+        { src: 'edit_restock', code: '6130003000222', qty: 3, cost: 250, total: 750 },
+        { src: 'add_batch', code: '6130003000111', qty: 6, cost: 110, total: 660 },
+        { src: 'batch_adjust', code: '6130003000111', qty: 2, cost: 120.5, total: 241 },
+        { src: 'stock_adjust', code: '6130003000222', qty: 4, cost: 250, total: 1000 },
+        { src: 'supplier_import', code: '6130003000333', qty: 5, cost: 300, total: 1500 },
+        { src: 'supplier_import', code: '6130003000111', qty: 3, cost: 120.5, total: 361.5 },
+        { src: 'supplier_import', code: '6130003000222', qty: 2, cost: 250, total: 500 },
+      ]);
+
+      // resetDemoData & clearAllData must NOT log fake purchases or erase stock_purchases
+      const countBefore = getPurchases().length;
+      controller.resetDemoData();
+      expect(getPurchases()).toHaveLength(countBefore);
+      controller.clearAllData();
+      expect(getPurchases()).toHaveLength(countBefore);
+    });
+
+    it('computes exact 3/6/12-month statistics without multi-item JOIN double-counting and enforces Owner PIN', () => {
+      controller = createDatabaseController({ dbPath, isPackaged: true });
+      const db = controller.open();
+
+      // Anchor date: 2026-12-28 local
+      const anchor = new Date(2026, 11, 28, 14, 0, 0, 0);
+      const isoAtMonthsAgo = (m) => new Date(2026, 11 - m, 15, 10, 0, 0, 0).toISOString();
+
+      controller.saveProductAtomic(
+        { id: 'p-live-a', code: 'A1', name: 'Live Product A', providerPrice: 100, stock: 50 },
+        { logPurchase: false }
+      );
+      controller.saveProductAtomic(
+        { id: 'p-live-b', code: 'B1', name: 'Live Product B', providerPrice: 200, stock: 50 },
+        { logPurchase: false }
+      );
+      controller.saveProductAtomic(
+        { id: 'p-gone', code: 'G1', name: 'Deleted Med', providerPrice: 50, stock: 10 },
+        { logPurchase: false }
+      );
+
+      const insSale = db.prepare(
+        'INSERT INTO sales (id, created_at, total, cash_given, change_due, payment_method, note) VALUES (?, ?, ?, NULL, NULL, ?, ?)'
+      );
+      const insItem = db.prepare(
+        'INSERT INTO sale_items (id, sale_id, product_id, batch_id, code, name, qty, unit_price, line_total) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?)'
+      );
+      const insPurch = db.prepare(
+        'INSERT INTO stock_purchases (id, created_at, product_id, code, name, qty, unit_cost, line_total, source, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      );
+
+      // 1 month ago (inside 3/6/12): MULTI-ITEM sale (2 products in 1 checkout!)
+      insSale.run('s-1m', isoAtMonthsAgo(1), 700, 'cash', '');
+      insItem.run('si-1m-a', 's-1m', 'p-live-a', 'A1', 'Old Name A', 2, 150, 300);
+      insItem.run('si-1m-b', 's-1m', 'p-live-b', 'B1', 'Live Product B', 1, 400, 400);
+      insPurch.run('sp-1m-a', isoAtMonthsAgo(1), 'p-live-a', 'A1', 'Old Name A', 4, 100, 400, 'add_batch', '');
+
+      // 4 months ago (inside 6/12, outside 3): deleted product sale + purchase
+      insSale.run('s-4m', isoAtMonthsAgo(4), 150, 'cash', '');
+      insItem.run('si-4m-g', 's-4m', 'p-gone', 'G1', 'Deleted Med', 3, 50, 150);
+      insPurch.run('sp-4m-g', isoAtMonthsAgo(4), 'p-gone', 'G1', 'Deleted Med', 5, 30, 150, 'quick_add', '');
+
+      // 8 months ago (inside 12, outside 3/6)
+      insSale.run('s-8m', isoAtMonthsAgo(8), 200, 'cash', '');
+      insItem.run('si-8m-a', 's-8m', 'p-live-a', 'A1', 'Live Product A', 1, 200, 200);
+
+      // 15 months ago (outside 3/6/12)
+      insSale.run('s-15m', isoAtMonthsAgo(15), 999, 'cash', '');
+      insItem.run('si-15m-a', 's-15m', 'p-live-a', 'A1', 'Live Product A', 9, 111, 999);
+
+      // Archive sample row
+      db.prepare(
+        'INSERT INTO monthly_stats_archive (month, sales_count, sales_units, sales_total, purchases_count, purchases_units, purchases_total, archived_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run('2025-01', 10, 25, 4500, 3, 30, 2000, '2026-01-01T00:00:00Z');
+
+      // Delete p-gone so ON DELETE SET NULL marks its rows deleted
+      controller.deleteProductAtomic('p-gone');
+
+      // Invalid periods rejected
+      expect(controller.getPeriodStatistics(1, anchor).errorCode).toBe('INVALID_PERIOD');
+      expect(controller.getPeriodStatistics(12.5, anchor).errorCode).toBe('INVALID_PERIOD');
+      expect(controller.getPeriodStatistics('3', anchor).errorCode).toBe('INVALID_PERIOD');
+
+      // 3-month stats: ONLY s-1m (salesCount=1, revenue=700 NOT 1400!), units=3
+      const s3 = controller.getPeriodStatistics(3, anchor);
+      expect(s3.ok).toBe(true);
+      expect(s3.summary).toEqual({
+        salesCount: 1,
+        totalSalesUnits: 3,
+        totalSalesRevenue: 700,
+        purchasesCount: 1,
+        totalPurchasesUnits: 4,
+        totalPurchasesCost: 400,
+        netBalance: 300,
+      });
+      expect(s3.monthlyBreakdown).toHaveLength(1);
+      expect(s3.monthlyBreakdown[0]).toMatchObject({
+        month: '2026-11',
+        salesCount: 1,
+        salesUnits: 3,
+        salesTotal: 700,
+        purchasesCount: 1,
+        purchasesUnits: 4,
+        purchasesTotal: 400,
+        net: 300,
+      });
+      // Live name preferred over historical 'Old Name A'
+      const p3A = s3.products.find((p) => p.productId === 'p-live-a');
+      expect(p3A).toMatchObject({
+        name: 'Live Product A',
+        isDeleted: false,
+        qtyBought: 4,
+        totalBought: 400,
+        avgBuyPrice: 100,
+        qtySold: 2,
+        totalSold: 300,
+        avgSellPrice: 150,
+        net: -100,
+      });
+      expect(s3.archivedMonths).toHaveLength(1);
+      expect(s3.archivedMonths[0].month).toBe('2025-01');
+
+      // 6-month stats include deleted product (isDeleted: true)
+      const s6 = controller.getPeriodStatistics(6, anchor);
+      expect(s6.summary).toMatchObject({
+        salesCount: 2,
+        totalSalesUnits: 6,
+        totalSalesRevenue: 850,
+        purchasesCount: 2,
+        totalPurchasesUnits: 9,
+        totalPurchasesCost: 550,
+        netBalance: 300,
+      });
+      const delRow = s6.products.find((p) => p.code === 'G1');
+      expect(delRow).toMatchObject({
+        name: 'Deleted Med',
+        isDeleted: true,
+        qtyBought: 5,
+        totalBought: 150,
+        avgBuyPrice: 30,
+        qtySold: 3,
+        totalSold: 150,
+        avgSellPrice: 50,
+        net: 0,
+      });
+
+      // 12-month stats include 8m ago (exclude 15m ago)
+      const s12 = controller.getPeriodStatistics(12, anchor);
+      expect(s12.summary).toMatchObject({
+        salesCount: 3,
+        totalSalesUnits: 7,
+        totalSalesRevenue: 1050,
+        purchasesCount: 2,
+        totalPurchasesUnits: 9,
+        totalPurchasesCost: 550,
+        netBalance: 500,
+      });
+
+      // Owner PIN locks getPeriodStatistics while keeping getTodaySalesSummary open
+      controller.setOwnerPin({ newPin: '2580' });
+      controller.lockOwnerSession();
+      expect(controller.getPeriodStatistics(3, anchor).errorCode).toBe('OWNER_LOCKED');
+      expect(controller.getTodaySalesSummary('2026-12-28').saleCount).toBe(0);
+    });
+  });
 });
