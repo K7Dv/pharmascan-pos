@@ -3,6 +3,8 @@ import {
     AlertTriangle,
     Box,
     Calendar,
+    ChevronDown,
+    ChevronUp,
     Clock,
     Edit3,
     Layers,
@@ -62,6 +64,9 @@ export default function CounterView({
     stats,
     scanHistory,
     isOwnerLocked = false,
+    todaySummary = null,
+    dailyLogOpen = false,
+    onToggleDailyLog,
 }) {
     const visibleHistory = scanHistory.slice(0, 6);
     const scanMatchesActive = doesScanMatchProduct(lastParsedScan, activeProduct);
@@ -603,6 +608,98 @@ export default function CounterView({
                     <p className="text-xs text-[#94A3B8] italic">{t.noRecentScans}</p>
                 )}
             </div>
+
+            {/* Compact Today's Cash Summary Strip */}
+            {todaySummary && (
+                <div className="bg-white border border-[#E2E8F0] rounded-2xl p-4 shadow-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-2 min-w-0">
+                            <span className="text-[11px] font-bold uppercase tracking-wider text-[#475569]">
+                                {t.todaySalesTitle}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-md bg-[#F1F5F9] border border-[#E2E8F0] font-mono text-[10px] font-semibold text-[#475569]">
+                                {todaySummary.date}
+                            </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-4 text-xs tabular-nums">
+                            <span className="text-[#475569]">
+                                {t.todayRevenue}:{' '}
+                                <strong className="text-[#059669] font-extrabold">
+                                    {formatPrice(todaySummary.totalRevenue || 0, settings.currency)}
+                                </strong>
+                            </span>
+                            <span className="text-[#475569]">
+                                {t.todaySalesCount}:{' '}
+                                <strong className="text-[#0F172A] font-bold">{todaySummary.saleCount || 0}</strong>
+                            </span>
+                            <span className="text-[#475569]">
+                                {t.todayUnitsSold}:{' '}
+                                <strong className="text-[#0F172A] font-bold">{todaySummary.totalUnits || 0}</strong>
+                            </span>
+                            <button
+                                type="button"
+                                onClick={onToggleDailyLog}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F1F5F9] hover:bg-[#E2E8F0] border border-[#E2E8F0] text-[11px] font-semibold text-[#0F172A] transition-colors"
+                            >
+                                <span>{dailyLogOpen ? t.hideDailyLog : t.showDailyLog}</span>
+                                {dailyLogOpen ? (
+                                    <ChevronUp className="w-3.5 h-3.5" />
+                                ) : (
+                                    <ChevronDown className="w-3.5 h-3.5" />
+                                )}
+                            </button>
+                        </div>
+                    </div>
+
+                    {dailyLogOpen && (
+                        <div className="mt-3 pt-2 border-t border-[#E2E8F0]">
+                            {Array.isArray(todaySummary.sales) && todaySummary.sales.length > 0 ? (
+                                <div className="max-h-60 overflow-y-auto divide-y divide-[#E2E8F0]">
+                                    {todaySummary.sales.map((sale) => {
+                                        const timeStr = sale.createdAt
+                                            ? new Date(sale.createdAt).toLocaleTimeString([], {
+                                                  hour: '2-digit',
+                                                  minute: '2-digit',
+                                              })
+                                            : '';
+                                        const itemsText = (sale.items || [])
+                                            .map((it) => `${it.qty}× ${it.name}`)
+                                            .join(', ');
+                                        return (
+                                            <div
+                                                key={sale.id}
+                                                className="py-2 flex items-start justify-between gap-3 text-xs"
+                                            >
+                                                <div className="min-w-0">
+                                                    <div className="flex items-center gap-2">
+                                                        <span className="font-mono font-bold text-[#0F172A] shrink-0">
+                                                            {timeStr}
+                                                        </span>
+                                                        <span className="text-[#475569] truncate">{itemsText}</span>
+                                                    </div>
+                                                    {sale.cashGiven !== null && sale.cashGiven !== undefined && (
+                                                        <div className="text-[11px] text-[#94A3B8] tabular-nums mt-0.5">
+                                                            {t.cashReceivedShort}:{' '}
+                                                            {formatPrice(sale.cashGiven, settings.currency)} ·{' '}
+                                                            {t.changeShort}:{' '}
+                                                            {formatPrice(sale.changeDue || 0, settings.currency)}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                                <span className="font-extrabold tabular-nums text-[#0F172A] shrink-0">
+                                                    {formatPrice(sale.total || 0, settings.currency)}
+                                                </span>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            ) : (
+                                <p className="text-xs text-[#94A3B8] italic py-1">{t.noSalesToday}</p>
+                            )}
+                        </div>
+                    )}
+                </div>
+            )}
         </div>
     );
 }

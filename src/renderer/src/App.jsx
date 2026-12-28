@@ -29,6 +29,7 @@ import {
     getAvailableStock,
     getExpiryStatus,
     getFinalPrice,
+    getLocalDateStamp,
     hasCustomOverride,
     isProductAllExpired,
     isScannedBoxExpired,
@@ -118,6 +119,16 @@ export default function App() {
     const [cashGiven, setCashGiven] = useState('');
     const [saleBusy, setSaleBusy] = useState(false);
 
+    // Today's Cash Summary state
+    const [todaySummary, setTodaySummary] = useState(() => ({
+        date: getLocalDateStamp(),
+        saleCount: 0,
+        totalUnits: 0,
+        totalRevenue: 0,
+        sales: [],
+    }));
+    const [dailyLogOpen, setDailyLogOpen] = useState(false);
+
     // Import state
     const [csvRawName, setCsvRawName] = useState('');
     const [csvData, setCsvData] = useState(null);
@@ -127,6 +138,7 @@ export default function App() {
         code: '',
         name: '',
         price: '',
+        purchasePrice: '',
         brand: '',
         tags: '',
         lot: '',
@@ -173,6 +185,17 @@ export default function App() {
         }
     }, []);
 
+    const refreshTodaySummary = useCallback(async () => {
+        try {
+            const summary = await getPharmaApi().getTodaySalesSummary(getLocalDateStamp());
+            if (summary && typeof summary === 'object') {
+                setTodaySummary(summary);
+            }
+        } catch {
+            // Non-fatal
+        }
+    }, []);
+
     const hydrateFromDatabase = useCallback(
         async (isCancelled = () => false) => {
             setLoadError(null);
@@ -181,6 +204,7 @@ export default function App() {
                 if (isCancelled()) return;
                 applyDatabaseState(data);
                 setIsHydrated(true);
+                refreshTodaySummary();
                 try {
                     const dir = await getPharmaApi().getBackupDir();
                     if (!isCancelled() && dir) setBackupDir(dir);
@@ -192,8 +216,16 @@ export default function App() {
                 setLoadError(err?.message || 'Could not open local SQLite database.');
             }
         },
-        [applyDatabaseState]
+        [applyDatabaseState, refreshTodaySummary]
     );
+
+    // Refresh Today's Summary when returning to Scan Counter after midnight rollover
+    useEffect(() => {
+        if (!isHydrated || activeView !== 'scan') return;
+        if (todaySummary.date !== getLocalDateStamp()) {
+            refreshTodaySummary();
+        }
+    }, [isHydrated, activeView, todaySummary.date, refreshTodaySummary]);
 
     useEffect(() => {
         let cancelled = false;
@@ -550,6 +582,7 @@ export default function App() {
             if (res.state) applyDatabaseState(res.state);
             setBasket([]);
             setCashGiven('');
+            refreshTodaySummary();
             playAudioTone('ok', settings.audioEnabled);
             showToast(`${t.saleConfirmed} — ${formatPrice(res.sale?.total ?? basketTotal, settings.currency)}`);
             document.activeElement?.blur?.();
@@ -905,6 +938,10 @@ export default function App() {
                 .split(',')
                 .map((s) => s.trim())
                 .filter(Boolean),
+            purchasePrice:
+                formData.purchasePrice === '' || formData.purchasePrice === undefined || formData.purchasePrice === null
+                    ? null
+                    : Number(formData.purchasePrice),
             providerPrice: Number(formData.price) || 0,
             customPrice: null,
             stock: computedStock,
@@ -990,6 +1027,10 @@ export default function App() {
                 expiry: String(batchData.expiry || '').trim(),
                 serial: String(batchData.serial || '').trim(),
                 qty,
+                unitCost:
+                    batchData.unitCost === '' || batchData.unitCost === undefined || batchData.unitCost === null
+                        ? null
+                        : Number(batchData.unitCost),
             });
             if (res?.errorCode === 'OWNER_LOCKED') {
                 handleOwnerLockedResponse(res);
@@ -1070,14 +1111,23 @@ export default function App() {
 
     // Supplier Excel (.xlsx / .xls) & CSV/TSV Import Logic
     const autoMapHeaders = (headers) => {
-        const findIdx = (patterns) => {
-            const idx = headers.findIndex((h) => patterns.some((pt) => h.toLowerCase().includes(pt)));
+        const findIdx = (patterns, excludeIdx = -1) => {
+            const idx = headers.findIndex(
+                (h, i) => i !== excludeIdx && patterns.some((pt) => h.toLowerCase().includes(pt))
+            );
             return idx >= 0 ? String(idx) : '';
         };
+        const purchaseIdxStr = findIdx(['achat', 'cost', 'buy', 'cout', 'p_achat']);
+        const purchaseIdx = purchaseIdxStr === '' ? -1 : Number(purchaseIdxStr);
+        let priceIdxStr = findIdx(['price', 'prix', 'tarif'], purchaseIdx);
+        if (priceIdxStr === '') {
+            priceIdxStr = findIdx(['price', 'prix', 'tarif']);
+        }
         setColMapping({
             code: findIdx(['code', 'gtin', 'ean', 'barcode', 'sku']),
             name: findIdx(['name', 'designation', 'product', 'produit']),
-            price: findIdx(['price', 'prix', 'tarif']),
+            price: priceIdxStr,
+            purchasePrice: purchaseIdxStr,
             brand: findIdx(['brand', 'marque', 'form', 'lab']),
             tags: findIdx(['tag', 'cat', 'group', 'famille']),
             lot: findIdx(['lot', 'batch']),
@@ -1132,7 +1182,10 @@ export default function App() {
         if (colIdxStr === '' || colIdxStr === undefined) return '';
         const colIdx = Number(colIdxStr);
         if (csvData?.rawCells && csvData.rawCells[rowIdx]) {
-            return extractSpreadsheetCell(csvData.rawCells[rowIdx][colIdx], fieldKey);
+            return extractSpreadsheetCell(
+                csvData.rawCells[rowIdx][colIdx],
+                fieldKey === 'purchasePrice' ? 'price' : fieldKey
+            );
         }
         const val = (row[colIdx] || '').trim();
         if (fieldKey === 'expiry') return normalizeExcelDate(val);
@@ -1173,6 +1226,8 @@ export default function App() {
             const name = getImportFieldValue(row, rIdx, 'name');
             const rawPrice = getImportFieldValue(row, rIdx, 'price');
             const parsedPrice = normalizeNumericValue(rawPrice);
+            const rawPurchasePrice = getImportFieldValue(row, rIdx, 'purchasePrice');
+            const parsedPurchasePrice = normalizeNumericValue(rawPurchasePrice);
             const brand = getImportFieldValue(row, rIdx, 'brand');
             const rawTags = getImportFieldValue(row, rIdx, 'tags');
             const lot = getImportFieldValue(row, rIdx, 'lot');
@@ -1184,6 +1239,7 @@ export default function App() {
                 code,
                 name,
                 providerPrice: Number.isNaN(parsedPrice) ? rawPrice : parsedPrice,
+                purchasePrice: Number.isNaN(parsedPurchasePrice) ? null : parsedPurchasePrice,
                 brand,
                 tags: rawTags
                     ? rawTags
@@ -1251,6 +1307,7 @@ export default function App() {
                             setCashGiven('');
                             setActiveProductId(null);
                             setLastParsedScan(null);
+                            refreshTodaySummary();
                             showToast(`Restored from ${res.restoredFrom}`);
                         }
                     } catch (err) {
@@ -1281,6 +1338,7 @@ export default function App() {
                 setCashGiven('');
                 setActiveProductId(null);
                 setLastParsedScan(null);
+                refreshTodaySummary();
                 showToast('Backup restored successfully');
             } catch (err) {
                 console.error('JSON restore failed:', err);
@@ -1312,6 +1370,7 @@ export default function App() {
                         setCashGiven('');
                         setActiveProductId(null);
                         setLastParsedScan(null);
+                        refreshTodaySummary();
                         showToast('Demo data restored');
                     } catch (err) {
                         console.error('Reset demo failed:', err);
@@ -1345,6 +1404,7 @@ export default function App() {
                         setCashGiven('');
                         setActiveProductId(null);
                         setLastParsedScan(null);
+                        refreshTodaySummary();
                         showToast('All local data cleared', 'info');
                     } catch (err) {
                         console.error('Clear all failed:', err);
@@ -1654,6 +1714,9 @@ export default function App() {
                                     stats={stats}
                                     scanHistory={scanHistory}
                                     isOwnerLocked={isOwnerLocked}
+                                    todaySummary={todaySummary}
+                                    dailyLogOpen={dailyLogOpen}
+                                    onToggleDailyLog={() => setDailyLogOpen((v) => !v)}
                                 />
                             </div>
                             <CounterBasket
@@ -1804,6 +1867,7 @@ export default function App() {
                 <AddBatchModal
                     product={addBatchModal.product}
                     initialBatch={addBatchModal.initialBatch}
+                    currency={settings.currency}
                     t={t}
                     onClose={() => setAddBatchModal(null)}
                     onSave={saveSingleBatch}

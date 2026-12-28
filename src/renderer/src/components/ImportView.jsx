@@ -172,7 +172,20 @@ export default function ImportView({
                                         defaultValue=""
                                         onChange={(e) => {
                                             const found = providerMappings.find((m) => m.id === e.target.value);
-                                            if (found) setColMapping(found.mapping);
+                                            if (found) {
+                                                setColMapping({
+                                                    code: '',
+                                                    name: '',
+                                                    price: '',
+                                                    purchasePrice: '',
+                                                    brand: '',
+                                                    tags: '',
+                                                    lot: '',
+                                                    expiry: '',
+                                                    stock: '',
+                                                    ...(found.mapping || {}),
+                                                });
+                                            }
                                         }}
                                         className="h-8 px-2.5 rounded-lg border border-[#E2E8F0] text-xs bg-slate-50"
                                     >
@@ -211,6 +224,7 @@ export default function ImportView({
                                 { key: 'code', label: 'Code / GTIN', req: true },
                                 { key: 'name', label: 'Product Name', req: true },
                                 { key: 'price', label: 'Provider Price', req: true },
+                                { key: 'purchasePrice', label: t.purchasePriceLabel, req: false },
                                 { key: 'brand', label: 'Brand / Form', req: false },
                                 { key: 'tags', label: 'Tags', req: false },
                                 { key: 'lot', label: 'Lot', req: false },

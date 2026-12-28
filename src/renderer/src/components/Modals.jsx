@@ -7,6 +7,7 @@ export function QuickAddModal({ parsed, currency, t, onClose, onSave }) {
     const [form, setForm] = useState({
         code: parsed?.lookupCode || '',
         name: pre.name || '',
+        purchasePrice: pre.purchasePrice !== undefined && pre.purchasePrice !== null ? String(pre.purchasePrice) : '',
         price: pre.price || '',
         brand: pre.brand || '',
         tags: pre.tags || '',
@@ -71,6 +72,10 @@ export function QuickAddModal({ parsed, currency, t, onClose, onSave }) {
                             <input type="number" step="0.01" min="0" required value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-[#059669]/25 focus:border-[#059669]" />
                         </div>
                         <div>
+                            <label className="block text-xs font-semibold text-slate-600 mb-1">{t.purchasePriceLabel} ({currency})</label>
+                            <input type="number" step="0.01" min="0" value={form.purchasePrice} onChange={(e) => setForm({ ...form, purchasePrice: e.target.value })} placeholder={t.purchasePriceFallbackHint} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm tabular-nums placeholder:text-xs placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#059669]/25 focus:border-[#059669]" />
+                        </div>
+                        <div>
                             <label className="block text-xs font-semibold text-slate-600 mb-1">{t.stock}</label>
                             <input
                                 type="number"
@@ -126,12 +131,13 @@ export function QuickAddModal({ parsed, currency, t, onClose, onSave }) {
     );
 }
 
-export function AddBatchModal({ product, initialBatch = null, t, onClose, onSave }) {
+export function AddBatchModal({ product, initialBatch = null, currency = 'DA', t, onClose, onSave }) {
     const [form, setForm] = useState({
         lot: initialBatch?.lot || '',
         expiry: initialBatch?.expiry || '',
         serial: initialBatch?.serial || '',
         qty: initialBatch?.qty !== undefined ? String(initialBatch.qty) : '10',
+        unitCost: '',
     });
     const [saving, setSaving] = useState(false);
     const qtyRef = useRef(null);
@@ -185,6 +191,10 @@ export function AddBatchModal({ product, initialBatch = null, t, onClose, onSave
                         <label className="block text-xs font-semibold text-slate-600 mb-1">{t.serial}</label>
                         <input type="text" value={form.serial} onChange={(e) => setForm({ ...form, serial: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm font-mono" />
                     </div>
+                    <div className="col-span-2">
+                        <label className="block text-xs font-semibold text-slate-600 mb-1">{t.batchUnitCostLabel} ({currency})</label>
+                        <input type="number" min="0" step="0.01" value={form.unitCost} onChange={(e) => setForm({ ...form, unitCost: e.target.value })} placeholder={String(product.purchasePrice ?? product.providerPrice ?? 0)} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm tabular-nums placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#059669]/25 focus:border-[#059669]" />
+                    </div>
                 </div>
                 <div className="px-5 py-3.5 bg-slate-50 border-t border-[#E2E8F0] flex justify-end gap-2">
                     <button type="button" disabled={saving} onClick={onClose} className="px-4 py-2 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-200/70 disabled:opacity-40">{t.cancel}</button>
@@ -199,6 +209,7 @@ export function EditProductModal({ product, batches, currency, t, onClose, onSav
     const [form, setForm] = useState({
         ...product,
         tagsText: (product.tags || []).join(', '),
+        purchasePriceInput: product.purchasePrice !== null && product.purchasePrice !== undefined ? String(product.purchasePrice) : '',
         customPriceInput: product.customPrice !== null && product.customPrice !== undefined ? String(product.customPrice) : '',
     });
     const [localBatches, setLocalBatches] = useState(batches);
@@ -221,6 +232,7 @@ export function EditProductModal({ product, batches, currency, t, onClose, onSav
                                 ...product,
                                 name: form.name.trim(),
                                 brand: form.brand.trim(),
+                                purchasePrice: form.purchasePriceInput.trim() === '' ? null : Number(form.purchasePriceInput),
                                 providerPrice: Number(form.providerPrice) || 0,
                                 customPrice: form.customPriceInput.trim() === '' ? null : Number(form.customPriceInput),
                                 stock: computedTotalStock,
@@ -268,6 +280,10 @@ export function EditProductModal({ product, batches, currency, t, onClose, onSav
                             <input type="number" step="0.01" value={form.providerPrice} onChange={(e) => setForm({ ...form, providerPrice: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm tabular-nums" />
                         </div>
                         <div>
+                            <label className="block text-xs font-semibold text-slate-600 mb-1">{t.purchasePriceLabel} ({currency})</label>
+                            <input type="number" min="0" step="0.01" value={form.purchasePriceInput} onChange={(e) => setForm({ ...form, purchasePriceInput: e.target.value })} placeholder={`Default: ${form.providerPrice}`} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm tabular-nums placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#059669]/25 focus:border-[#059669]" />
+                        </div>
+                        <div className="sm:col-span-2">
                             <div className="flex items-center justify-between mb-1">
                                 <label className="text-xs font-bold text-[#059669]">{t.customOverride} ({currency})</label>
                                 {form.customPriceInput !== '' && (
