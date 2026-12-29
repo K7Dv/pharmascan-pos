@@ -7,6 +7,7 @@ export function QuickAddModal({ parsed, currency, t, onClose, onSave }) {
     const [form, setForm] = useState({
         code: parsed?.lookupCode || '',
         name: pre.name || '',
+        dci: pre.dci || '',
         purchasePrice: pre.purchasePrice !== undefined && pre.purchasePrice !== null ? String(pre.purchasePrice) : '',
         price: pre.price || '',
         brand: pre.brand || '',
@@ -37,7 +38,10 @@ export function QuickAddModal({ parsed, currency, t, onClose, onSave }) {
                     if (saving || !form.code.trim() || !form.name.trim() || form.price === '') return;
                     setSaving(true);
                     try {
-                        await onSave({ ...form, stock: String(computedTotalStock) }, localBatches);
+                        await onSave(
+                            { ...form, dci: (form.dci || '').trim(), stock: String(computedTotalStock) },
+                            localBatches
+                        );
                     } finally {
                         setSaving(false);
                     }
@@ -66,6 +70,10 @@ export function QuickAddModal({ parsed, currency, t, onClose, onSave }) {
                         <div className="sm:col-span-2">
                             <label className="block text-xs font-semibold text-slate-600 mb-1">{t.productName} *</label>
                             <input ref={nameRef} type="text" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Ibuprofen 400mg Tabs" className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm focus:outline-none focus:ring-2 focus:ring-[#059669]/25 focus:border-[#059669]" />
+                        </div>
+                        <div className="sm:col-span-2">
+                            <label className="block text-xs font-semibold text-slate-600 mb-1">{t.dciLabel}</label>
+                            <input type="text" value={form.dci} onChange={(e) => setForm({ ...form, dci: e.target.value })} placeholder={t.dciPlaceholder} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm focus:outline-none focus:ring-2 focus:ring-[#059669]/25 focus:border-[#059669]" />
                         </div>
                         <div>
                             <label className="block text-xs font-semibold text-slate-600 mb-1">{t.sellingPrice} ({currency}) *</label>
@@ -208,6 +216,7 @@ export function AddBatchModal({ product, initialBatch = null, currency = 'DA', t
 export function EditProductModal({ product, batches, currency, t, onClose, onSave }) {
     const [form, setForm] = useState({
         ...product,
+        dci: product.dci || '',
         tagsText: (product.tags || []).join(', '),
         purchasePriceInput: product.purchasePrice !== null && product.purchasePrice !== undefined ? String(product.purchasePrice) : '',
         customPriceInput: product.customPrice !== null && product.customPrice !== undefined ? String(product.customPrice) : '',
@@ -231,6 +240,7 @@ export function EditProductModal({ product, batches, currency, t, onClose, onSav
                             {
                                 ...product,
                                 name: form.name.trim(),
+                                dci: (form.dci || '').trim(),
                                 brand: form.brand.trim(),
                                 purchasePrice: form.purchasePriceInput.trim() === '' ? null : Number(form.purchasePriceInput),
                                 providerPrice: Number(form.providerPrice) || 0,
@@ -257,6 +267,10 @@ export function EditProductModal({ product, batches, currency, t, onClose, onSav
                         <div className="sm:col-span-2">
                             <label className="block text-xs font-semibold text-slate-600 mb-1">{t.productName}</label>
                             <input type="text" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm" />
+                        </div>
+                        <div className="sm:col-span-2">
+                            <label className="block text-xs font-semibold text-slate-600 mb-1">{t.dciLabel}</label>
+                            <input type="text" value={form.dci} onChange={(e) => setForm({ ...form, dci: e.target.value })} placeholder={t.dciPlaceholder} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm focus:outline-none focus:ring-2 focus:ring-[#059669]/25 focus:border-[#059669]" />
                         </div>
                         <div>
                             <label className="block text-xs font-semibold text-slate-600 mb-1">{t.brandForm}</label>

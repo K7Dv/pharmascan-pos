@@ -276,3 +276,22 @@ export function buildReportCsv(report, currency = 'DA') {
     );
     return '\uFEFF' + lines.join('\n');
 }
+
+export function findInStockGenerics(product, allProducts, allBatches, nowDate = new Date()) {
+    if (!product || !Array.isArray(allProducts)) return [];
+    const targetDci = String(product.dci || '').trim().toLowerCase();
+    if (!targetDci) return [];
+    return allProducts
+        .filter((p) => {
+            if (!p || p.id === product.id) return false;
+            if (String(p.dci || '').trim().toLowerCase() !== targetDci) return false;
+            if (getAvailableStock(p, allBatches) <= 0) return false;
+            if (isProductAllExpired(p.id, allBatches, nowDate)) return false;
+            return true;
+        })
+        .sort(
+            (a, b) =>
+                getFinalPrice(a) - getFinalPrice(b) ||
+                String(a.name || '').localeCompare(String(b.name || ''))
+        );
+}

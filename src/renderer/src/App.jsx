@@ -25,6 +25,7 @@ import {
 import { playAudioTone } from './utils/audio.js';
 import {
     downloadFile,
+    findInStockGenerics,
     formatPrice,
     getActiveProductBatches,
     getAvailableStock,
@@ -773,6 +774,15 @@ export default function App() {
         () => (activeProduct ? getAvailableStock(activeProduct, batches) : 0),
         [activeProduct, batches]
     );
+    const inStockGenerics = useMemo(
+        () =>
+            activeProduct
+                ? findInStockGenerics(activeProduct, products, batches)
+                      .slice(0, 5)
+                      .map((p) => ({ product: p, available: getAvailableStock(p, batches) }))
+                : [],
+        [activeProduct, products, batches]
+    );
 
     const allTags = useMemo(() => {
         const s = new Set();
@@ -808,6 +818,7 @@ export default function App() {
                 (p) =>
                     p.name.toLowerCase().includes(q) ||
                     p.code.toLowerCase().includes(q) ||
+                    (p.dci || '').toLowerCase().includes(q) ||
                     (p.brand || '').toLowerCase().includes(q) ||
                     (p.tags || []).some((tag) => tag.toLowerCase().includes(q))
             )
@@ -945,6 +956,7 @@ export default function App() {
                     : parsed.altCodes || [],
             format: parsed.format || 'Manual',
             name: formData.name.trim(),
+            dci: (formData.dci || '').trim(),
             brand: formData.brand.trim(),
             tags: formData.tags
                 .split(',')
@@ -1005,6 +1017,7 @@ export default function App() {
         try {
             const res = await getPharmaApi().saveProductAtomic({
                 ...updated,
+                dci: (updated.dci || '').trim(),
                 stock: computedStock,
                 updatedAt: new Date().toISOString(),
                 batches: validBatches,
@@ -1104,6 +1117,7 @@ export default function App() {
                 const hit =
                     p.name.toLowerCase().includes(q) ||
                     p.code.toLowerCase().includes(q) ||
+                    (p.dci || '').toLowerCase().includes(q) ||
                     (p.brand || '').toLowerCase().includes(q) ||
                     (p.tags || []).some((tag) => tag.toLowerCase().includes(q));
                 if (!hit) return false;
@@ -1818,6 +1832,11 @@ export default function App() {
                                     todaySummary={todaySummary}
                                     dailyLogOpen={dailyLogOpen}
                                     onToggleDailyLog={() => setDailyLogOpen((v) => !v)}
+                                    inStockGenerics={inStockGenerics}
+                                    onSelectGeneric={(alt) => {
+                                        setActiveProductId(alt.id);
+                                        setLastParsedScan(null);
+                                    }}
                                 />
                             </div>
                             <CounterBasket

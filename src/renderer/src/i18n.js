@@ -241,6 +241,10 @@ export const I18N = {
         archiveConfirmTitle: 'Archive & Compact Database',
         archiveConfirmMsg: 'Records older than 13 months will be summarized into the monthly archive, backed up safely, and deleted to keep the app fast. The last 12 months remain 100% untouched.',
         archiveSuccessToast: 'Database compacted successfully',
+        dciLabel: 'DCI / Active Molecule',
+        dciPlaceholder: 'e.g. Paracetamol, Amoxicillin...',
+        genericsInStock: 'Same-DCI Generics in Stock',
+        switchToGeneric: 'Select',
     },
     fr: {
         appName: 'PharmaScan',
@@ -480,6 +484,10 @@ export const I18N = {
         archiveConfirmTitle: 'Archiver et Compacter la Base',
         archiveConfirmMsg: "Les opérations de plus de 13 mois seront résumées dans l'archive mensuelle, sauvegardées puis supprimées pour garder l'application rapide. Les 12 derniers mois restent intacts.",
         archiveSuccessToast: 'Base de données compactée avec succès',
+        dciLabel: 'DCI / Molécule Active',
+        dciPlaceholder: 'ex. Paracétamol, Amoxicilline...',
+        genericsInStock: 'Génériques même DCI en stock',
+        switchToGeneric: 'Sélectionner',
     },
     ar: {
         appName: 'فارماسكان',
@@ -719,6 +727,10 @@ export const I18N = {
         archiveConfirmTitle: 'أرشفة وضغط قاعدة البيانات',
         archiveConfirmMsg: 'سيتم تلخيص السجلات الأقدم من 13 شهراً في الأرشيف الشهري وحفظ نسخة أمان قبل حذفها للحفاظ على سرعة التطبيق. تبقى آخر 12 شهراً كاملة دون تغيير.',
         archiveSuccessToast: 'تم أرشفة وضغط قاعدة البيانات بنجاح',
+        dciLabel: 'الاسم العلمي (DCI)',
+        dciPlaceholder: 'مثال: Paracetamol, Amoxicillin...',
+        genericsInStock: 'بدائل جنيسة متوفرة (نفس DCI)',
+        switchToGeneric: 'اختيار',
     },
 };
 

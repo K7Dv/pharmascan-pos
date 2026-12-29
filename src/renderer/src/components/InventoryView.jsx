@@ -138,6 +138,11 @@ export default function InventoryView({
                                         <td className="px-5 py-3.5">
                                             <div className="font-semibold text-[#0F172A]">{p.name}</div>
                                             <div className="text-xs text-slate-500 truncate max-w-[260px]">{p.brand}</div>
+                                            {p.dci && (
+                                                <div className="text-[11px] font-medium text-[#475569] truncate max-w-[260px] mt-0.5">
+                                                    DCI: {p.dci}
+                                                </div>
+                                            )}
                                             {avail > 0 && activeB.length > 0 && (
                                                 <div className="flex flex-wrap gap-1.5 mt-2">
                                                     {activeB.map((b) => {

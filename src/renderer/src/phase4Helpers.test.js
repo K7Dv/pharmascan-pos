@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildReportCsv, formatBytes, getLocalDateStamp } from './utils/helpers.js';
+import { buildReportCsv, findInStockGenerics, formatBytes, getLocalDateStamp } from './utils/helpers.js';
 
 describe('getLocalDateStamp', () => {
   it('formats single-digit month and day with leading zeros using local calendar time', () => {
@@ -79,5 +79,35 @@ describe('buildReportCsv', () => {
     expect(csv).toContain(
       '"TOTAL","","",10,,1205.00,6,,820.50,-384.50'
     );
+  });
+});
+
+describe('findInStockGenerics', () => {
+  const NOW = new Date('2026-12-27T12:00:00');
+  const allProducts = [
+    { id: 'p-self', name: 'Doliprane 1000', dci: 'Paracetamol', providerPrice: 200, customPrice: null, stock: 0 },
+    { id: 'p-high', name: 'Efferalgan 1000', dci: ' paracetamol ', providerPrice: 300, customPrice: 260, stock: 5 },
+    { id: 'p-low-b', name: 'Zetamol 1000', dci: 'PARACETAMOL', providerPrice: 180, customPrice: null, stock: 4 },
+    { id: 'p-low-a', name: 'Amol 1000', dci: 'paracetamol', providerPrice: 250, customPrice: 180, stock: 3 },
+    { id: 'p-oos', name: 'EmptyMol', dci: 'Paracetamol', providerPrice: 100, customPrice: null, stock: 0 },
+    { id: 'p-exp', name: 'ExpiredMol', dci: 'Paracetamol', providerPrice: 90, customPrice: null, stock: 6 },
+    { id: 'p-mix', name: 'MixedMol', dci: 'Paracetamol', providerPrice: 210, customPrice: null, stock: 5 },
+    { id: 'p-other', name: 'Augmentin', dci: 'Amoxicillin', providerPrice: 1120, customPrice: null, stock: 10 },
+  ];
+  const allBatches = [
+    { id: 'b-exp', productId: 'p-exp', lot: 'OLD', expiry: '2026-11-01', qty: 6 },
+    { id: 'b-mix-1', productId: 'p-mix', lot: 'OLD', expiry: '2026-11-01', qty: 2 },
+    { id: 'b-mix-2', productId: 'p-mix', lot: 'NEW', expiry: '2028-05-01', qty: 3 },
+  ];
+
+  it('matches case-insensitively with whitespace, excludes self/OOS/all-expired, and sorts by final price then name', () => {
+    const result = findInStockGenerics(allProducts[0], allProducts, allBatches, NOW);
+    expect(result.map((p) => p.id)).toEqual(['p-low-a', 'p-low-b', 'p-mix', 'p-high']);
+  });
+
+  it('returns [] when product or dci is missing/blank', () => {
+    expect(findInStockGenerics({ id: 'p-blank', dci: '   ' }, allProducts, allBatches, NOW)).toEqual([]);
+    expect(findInStockGenerics({ id: 'p-none' }, allProducts, allBatches, NOW)).toEqual([]);
+    expect(findInStockGenerics(null, allProducts, allBatches, NOW)).toEqual([]);
   });
 });

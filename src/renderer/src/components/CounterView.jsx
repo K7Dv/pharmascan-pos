@@ -67,6 +67,8 @@ export default function CounterView({
     todaySummary = null,
     dailyLogOpen = false,
     onToggleDailyLog,
+    inStockGenerics = [],
+    onSelectGeneric,
 }) {
     const visibleHistory = scanHistory.slice(0, 6);
     const scanMatchesActive = doesScanMatchProduct(lastParsedScan, activeProduct);
@@ -194,6 +196,11 @@ export default function CounterView({
                                     <div className="text-xs text-slate-500 font-mono mt-0.5 truncate">
                                         {m.code} · {m.brand}
                                     </div>
+                                    {m.dci && (
+                                        <div className="text-[11px] font-medium text-[#475569] truncate mt-0.5">
+                                            DCI: {m.dci}
+                                        </div>
+                                    )}
                                 </div>
                                 <div className="font-bold text-sm tabular-nums text-[#059669] shrink-0">
                                     {formatPrice(getFinalPrice(m), settings.currency)}
@@ -241,6 +248,11 @@ export default function CounterView({
                                     <span className="px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-slate-100 text-slate-600 border border-slate-200">
                                         {activeProduct.code}
                                     </span>
+                                    {activeProduct.dci && (
+                                        <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[#F1F5F9] text-[#334155] border border-[#E2E8F0]">
+                                            DCI: {activeProduct.dci}
+                                        </span>
+                                    )}
                                     {activeAvailableStock === 0 ? (
                                         <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA]">
                                             {t.outOfStockBadge}
@@ -422,6 +434,59 @@ export default function CounterView({
                                     </div>
                                 )}
                             </div>
+
+                            {/* Same-DCI Generics in Stock */}
+                            {inStockGenerics.length > 0 && (
+                                <div
+                                    className={`rounded-xl border p-3.5 space-y-2.5 ${
+                                        activeAvailableStock === 0 || isBlockedExpired
+                                            ? 'bg-[#ECFDF5] border-[#A7F3D0]'
+                                            : 'bg-[#F8FAFC] border-[#E2E8F0]'
+                                    }`}
+                                >
+                                    <div
+                                        className={`text-[11px] font-bold uppercase tracking-wider ${
+                                            activeAvailableStock === 0 || isBlockedExpired
+                                                ? 'text-[#047857]'
+                                                : 'text-[#475569]'
+                                        }`}
+                                    >
+                                        {t.genericsInStock}
+                                    </div>
+                                    <div className="space-y-1.5">
+                                        {inStockGenerics.slice(0, 5).map(({ product: alt, available }) => (
+                                            <div
+                                                key={alt.id}
+                                                className="flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg bg-white border border-[#E2E8F0] text-xs"
+                                            >
+                                                <div className="min-w-0">
+                                                    <div className="font-bold text-[#0F172A] truncate">{alt.name}</div>
+                                                    {alt.brand && (
+                                                        <div className="text-[11px] text-[#475569] truncate">
+                                                            {alt.brand}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                                <div className="flex items-center gap-2 shrink-0">
+                                                    <span className="font-extrabold tabular-nums text-[#0F172A]">
+                                                        {formatPrice(getFinalPrice(alt), settings.currency)}
+                                                    </span>
+                                                    <span className="px-1.5 py-0.5 rounded bg-[#F1F5F9] border border-[#E2E8F0] font-bold tabular-nums text-[10px] text-[#475569]">
+                                                        {available} {t.pcsUnit}
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => onSelectGeneric?.(alt)}
+                                                        className="px-2.5 py-1 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[11px] font-bold transition-colors"
+                                                    >
+                                                        {t.switchToGeneric}
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
 
                             {/* Notes */}
                             <div className="space-y-1.5">
