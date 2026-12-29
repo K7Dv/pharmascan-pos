@@ -17,6 +17,8 @@ export default function ImportView({
     setSupplierProfileName,
     updateExistingNames,
     setUpdateExistingNames,
+    addStockOnImport,
+    setAddStockOnImport,
     dryRunSummary,
     loadCsvText,
     handleImportFile,
@@ -47,6 +49,8 @@ export default function ImportView({
         );
     }
 
+    const hasDryRun = Boolean(dryRunSummary);
+
     return (
         <div className="space-y-5">
             {/* Step Indicator */}
@@ -56,7 +60,7 @@ export default function ImportView({
                     <ArrowRight className="w-3.5 h-3.5 text-slate-300" />
                     <span className={`px-3 py-1 rounded-full border ${csvData ? 'bg-[#ECFDF5] text-[#059669] border-[#A7F3D0]' : 'bg-slate-50 text-slate-400 border-slate-200'}`}>{t.step2}</span>
                     <ArrowRight className="w-3.5 h-3.5 text-slate-300" />
-                    <span className={`px-3 py-1 rounded-full border ${dryRunSummary.ready ? 'bg-[#ECFDF5] text-[#059669] border-[#A7F3D0]' : 'bg-slate-50 text-slate-400 border-slate-200'}`}>{t.step3}</span>
+                    <span className={`px-3 py-1 rounded-full border ${hasDryRun ? 'bg-[#ECFDF5] text-[#059669] border-[#A7F3D0]' : 'bg-slate-50 text-slate-400 border-slate-200'}`}>{t.step3}</span>
                 </div>
                 <div className="flex items-center gap-2">
                     <button
@@ -178,6 +182,7 @@ export default function ImportView({
                                                     name: '',
                                                     price: '',
                                                     purchasePrice: '',
+                                                    dci: '',
                                                     brand: '',
                                                     tags: '',
                                                     lot: '',
@@ -225,6 +230,7 @@ export default function ImportView({
                                 { key: 'name', label: 'Product Name', req: true },
                                 { key: 'price', label: 'Provider Price', req: true },
                                 { key: 'purchasePrice', label: t.purchasePriceLabel, req: false },
+                                { key: 'dci', label: t.dciLabel, req: false },
                                 { key: 'brand', label: 'Brand / Form', req: false },
                                 { key: 'tags', label: 'Tags', req: false },
                                 { key: 'lot', label: 'Lot', req: false },
@@ -239,7 +245,7 @@ export default function ImportView({
                                         </span>
                                     </label>
                                     <select
-                                        value={colMapping[f.key]}
+                                        value={colMapping[f.key] ?? ''}
                                         onChange={(e) => setColMapping((prev) => ({ ...prev, [f.key]: e.target.value }))}
                                         className="w-full h-9 px-2.5 rounded-lg border border-[#E2E8F0] text-xs bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#059669]/25"
                                     >
@@ -257,19 +263,19 @@ export default function ImportView({
                             <div className="text-xs font-bold uppercase tracking-wider text-slate-500">{t.dryRunTitle}</div>
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
                                 <div className="bg-white rounded-xl p-3 border border-[#E2E8F0]">
-                                    <div className="text-2xl font-extrabold tabular-nums text-[#059669]">{dryRunSummary.newCount}</div>
+                                    <div className="text-2xl font-extrabold tabular-nums text-[#059669]">{dryRunSummary?.newCount ?? 0}</div>
                                     <div className="text-[11px] text-slate-500 font-medium">{t.newToAdd}</div>
                                 </div>
                                 <div className="bg-white rounded-xl p-3 border border-[#E2E8F0]">
-                                    <div className="text-2xl font-extrabold tabular-nums text-[#0F172A]">{dryRunSummary.updateCount}</div>
+                                    <div className="text-2xl font-extrabold tabular-nums text-[#0F172A]">{dryRunSummary?.updateCount ?? 0}</div>
                                     <div className="text-[11px] text-slate-500 font-medium">{t.pricesToUpdate}</div>
                                 </div>
                                 <div className="bg-white rounded-xl p-3 border border-[#E2E8F0]">
-                                    <div className="text-2xl font-extrabold tabular-nums text-[#059669]">{dryRunSummary.customPreserved}</div>
+                                    <div className="text-2xl font-extrabold tabular-nums text-[#059669]">{dryRunSummary?.customPreserved ?? 0}</div>
                                     <div className="text-[11px] text-slate-500 font-medium">{t.customPreserved}</div>
                                 </div>
                                 <div className="bg-white rounded-xl p-3 border border-[#E2E8F0]">
-                                    <div className="text-2xl font-extrabold tabular-nums text-slate-400">{dryRunSummary.invalidCount}</div>
+                                    <div className="text-2xl font-extrabold tabular-nums text-slate-400">{dryRunSummary?.invalidCount ?? 0}</div>
                                     <div className="text-[11px] text-slate-500 font-medium">{t.invalidRows}</div>
                                 </div>
                             </div>
@@ -282,8 +288,17 @@ export default function ImportView({
                                 />
                                 {t.updateNamesCheck}
                             </label>
+                            <label className="flex items-center gap-2 text-xs text-[#475569] cursor-pointer">
+                                <input
+                                    type="checkbox"
+                                    checked={addStockOnImport}
+                                    onChange={(e) => setAddStockOnImport(e.target.checked)}
+                                    className="rounded border-[#E2E8F0] accent-[#059669]"
+                                />
+                                {t.addStockOnImportCheck}
+                            </label>
                             <button
-                                disabled={!dryRunSummary.ready}
+                                disabled={!hasDryRun}
                                 onClick={executeCsvImport}
                                 className="px-5 py-2.5 rounded-xl bg-[#059669] hover:bg-[#047857] disabled:opacity-40 text-white text-sm font-bold inline-flex items-center gap-2 shadow-xs transition-colors"
                             >

@@ -152,6 +152,7 @@ export default function App() {
         name: '',
         price: '',
         purchasePrice: '',
+        dci: '',
         brand: '',
         tags: '',
         lot: '',
@@ -160,6 +161,9 @@ export default function App() {
     });
     const [supplierProfileName, setSupplierProfileName] = useState('');
     const [updateExistingNames, setUpdateExistingNames] = useState(false);
+    const [addStockOnImport, setAddStockOnImport] = useState(false);
+    const [dryRunSummary, setDryRunSummary] = useState(null);
+    const previewReqIdRef = useRef(0);
 
     const lang = settings.language || 'en';
     const t = I18N[lang] || I18N.en;
@@ -1154,6 +1158,7 @@ export default function App() {
             name: findIdx(['name', 'designation', 'product', 'produit']),
             price: priceIdxStr,
             purchasePrice: purchaseIdxStr,
+            dci: findIdx(['dci', 'molecule', 'substance', 'generic', 'generique', 'inn']),
             brand: findIdx(['brand', 'marque', 'form', 'lab']),
             tags: findIdx(['tag', 'cat', 'group', 'famille']),
             lot: findIdx(['lot', 'batch']),
@@ -1167,6 +1172,7 @@ export default function App() {
         setExcelBuffer(null);
         setCsvData({ ...parsed, sheetNames: [], activeSheet: '', rawCells: null });
         setCsvRawName(fileName);
+        setAddStockOnImport(false);
         autoMapHeaders(parsed.headers);
     };
 
@@ -1180,6 +1186,7 @@ export default function App() {
                 setExcelBuffer(buffer);
                 setCsvData(parsed);
                 setCsvRawName(file.name);
+                setAddStockOnImport(false);
                 autoMapHeaders(parsed.headers);
             } else {
                 const text = await file.text();
@@ -1196,6 +1203,7 @@ export default function App() {
         try {
             const parsed = parseSpreadsheetBuffer(excelBuffer, sheetName);
             setCsvData(parsed);
+            setAddStockOnImport(false);
             autoMapHeaders(parsed.headers);
         } catch (err) {
             console.error('Sheet switch failed:', err);
@@ -1203,57 +1211,34 @@ export default function App() {
         }
     };
 
-    const getImportFieldValue = (row, rowIdx, fieldKey) => {
-        const colIdxStr = colMapping[fieldKey];
-        if (colIdxStr === '' || colIdxStr === undefined) return '';
-        const colIdx = Number(colIdxStr);
-        if (csvData?.rawCells && csvData.rawCells[rowIdx]) {
-            return extractSpreadsheetCell(
-                csvData.rawCells[rowIdx][colIdx],
-                fieldKey === 'purchasePrice' ? 'price' : fieldKey
-            );
-        }
-        const val = (row[colIdx] || '').trim();
-        if (fieldKey === 'expiry') return normalizeExcelDate(val);
-        return val;
-    };
-
-    const dryRunSummary = useMemo(() => {
-        if (!csvData || colMapping.code === '' || colMapping.name === '' || colMapping.price === '') {
-            return { newCount: 0, updateCount: 0, customPreserved: 0, invalidCount: 0, ready: false };
-        }
-        let newCount = 0;
-        let updateCount = 0;
-        let customPreserved = 0;
-        let invalidCount = 0;
-        csvData.rows.forEach((row, rIdx) => {
-            const code = getImportFieldValue(row, rIdx, 'code');
-            const name = getImportFieldValue(row, rIdx, 'name');
-            const price = normalizeNumericValue(getImportFieldValue(row, rIdx, 'price'));
-            if (!code || !name || Number.isNaN(price)) {
-                invalidCount++;
-                return;
+    const getImportFieldValue = useCallback(
+        (row, rowIdx, fieldKey) => {
+            const colIdxStr = colMapping[fieldKey];
+            if (colIdxStr === '' || colIdxStr == null) return '';
+            const colIdx = Number(colIdxStr);
+            if (csvData?.rawCells && csvData.rawCells[rowIdx]) {
+                return extractSpreadsheetCell(
+                    csvData.rawCells[rowIdx][colIdx],
+                    fieldKey === 'purchasePrice' ? 'price' : fieldKey
+                );
             }
-            const existing = products.find(
-                (p) => p.code.toLowerCase() === code.toLowerCase() || (p.altCodes || []).includes(code)
-            );
-            if (existing) {
-                if (hasCustomOverride(existing)) customPreserved++;
-                else updateCount++;
-            } else newCount++;
-        });
-        return { newCount, updateCount, customPreserved, invalidCount, ready: true };
-    }, [csvData, colMapping, products]);
+            const val = (row[colIdx] || '').trim();
+            if (fieldKey === 'expiry') return normalizeExcelDate(val);
+            return val;
+        },
+        [csvData, colMapping]
+    );
 
-    const executeCsvImport = async () => {
-        if (!dryRunSummary.ready || !csvData) return;
-        const rows = csvData.rows.map((row, rIdx) => {
+    const buildImportPayloadRows = useCallback(() => {
+        if (!csvData) return [];
+        return csvData.rows.map((row, rIdx) => {
             const code = getImportFieldValue(row, rIdx, 'code');
             const name = getImportFieldValue(row, rIdx, 'name');
             const rawPrice = getImportFieldValue(row, rIdx, 'price');
             const parsedPrice = normalizeNumericValue(rawPrice);
             const rawPurchasePrice = getImportFieldValue(row, rIdx, 'purchasePrice');
             const parsedPurchasePrice = normalizeNumericValue(rawPurchasePrice);
+            const dci = String(getImportFieldValue(row, rIdx, 'dci') || '').trim();
             const brand = getImportFieldValue(row, rIdx, 'brand');
             const rawTags = getImportFieldValue(row, rIdx, 'tags');
             const lot = getImportFieldValue(row, rIdx, 'lot');
@@ -1266,6 +1251,7 @@ export default function App() {
                 name,
                 providerPrice: Number.isNaN(parsedPrice) ? rawPrice : parsedPrice,
                 purchasePrice: Number.isNaN(parsedPurchasePrice) ? null : parsedPurchasePrice,
+                dci,
                 brand,
                 tags: rawTags
                     ? rawTags
@@ -1280,14 +1266,62 @@ export default function App() {
                 altCodes: parsed.altCodes || [],
             };
         });
+    }, [csvData, getImportFieldValue]);
+
+    useEffect(() => {
+        const missingRequired =
+            colMapping.code === '' ||
+            colMapping.code == null ||
+            colMapping.name === '' ||
+            colMapping.name == null ||
+            colMapping.price === '' ||
+            colMapping.price == null;
+        if (!csvData || missingRequired) {
+            previewReqIdRef.current += 1;
+            setDryRunSummary(null);
+            return;
+        }
+        let cancelled = false;
+        const reqId = ++previewReqIdRef.current;
+        const rows = buildImportPayloadRows();
+        getPharmaApi()
+            .previewImportProducts(rows)
+            .then((res) => {
+                if (cancelled || reqId !== previewReqIdRef.current) return;
+                setDryRunSummary({
+                    newCount: res?.newCount ?? 0,
+                    updateCount: res?.updateCount ?? 0,
+                    customPreserved: res?.customPreserved ?? 0,
+                    invalidCount: res?.invalidCount ?? 0,
+                });
+            })
+            .catch((err) => {
+                if (cancelled || reqId !== previewReqIdRef.current) return;
+                console.error('Import preview failed:', err);
+                setDryRunSummary(null);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [csvData, colMapping, products, buildImportPayloadRows]);
+
+    const executeCsvImport = async () => {
+        if (!dryRunSummary || !csvData) return;
+        const rows = buildImportPayloadRows();
         try {
-            const res = await getPharmaApi().importProductsUpsert(rows, { updateExistingNames });
+            const res = await getPharmaApi().importProductsUpsert(rows, {
+                updateExistingNames,
+                stockMode: addStockOnImport ? 'add' : 'keep',
+            });
             if (res?.errorCode === 'OWNER_LOCKED') {
                 handleOwnerLockedResponse(res);
                 return;
             }
             if (res?.state) applyDatabaseState(res.state);
-            showToast(t.importSuccess);
+            if (res?.ok) {
+                setAddStockOnImport(false);
+                showToast(t.importSuccess);
+            }
         } catch (err) {
             console.error('Supplier import failed:', err);
             showToast(err?.message || 'Import failed', 'error');
@@ -1925,6 +1959,8 @@ export default function App() {
                             setSupplierProfileName={setSupplierProfileName}
                             updateExistingNames={updateExistingNames}
                             setUpdateExistingNames={setUpdateExistingNames}
+                            addStockOnImport={addStockOnImport}
+                            setAddStockOnImport={setAddStockOnImport}
                             dryRunSummary={dryRunSummary}
                             loadCsvText={loadCsvText}
                             handleImportFile={handleImportFile}
