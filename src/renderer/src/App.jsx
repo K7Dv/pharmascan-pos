@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
     AlertTriangle,
+    BarChart3,
     CheckCircle2,
     ChevronDown,
     ChevronUp,
@@ -47,6 +48,7 @@ import CounterView from './components/CounterView.jsx';
 import CounterBasket from './components/CounterBasket.jsx';
 import InventoryView from './components/InventoryView.jsx';
 import ImportView from './components/ImportView.jsx';
+import ReportsView from './components/ReportsView.jsx';
 import SettingsView from './components/SettingsView.jsx';
 import {
     AddBatchModal,
@@ -106,6 +108,16 @@ export default function App() {
     const [pinModalOpen, setPinModalOpen] = useState(false);
     const pendingOwnerActionRef = useRef(null);
     const isOwnerLocked = Boolean(ownerAuth.hasPin && !ownerAuth.unlocked);
+    const isOwnerLockedRef = useRef(isOwnerLocked);
+    isOwnerLockedRef.current = isOwnerLocked;
+
+    // Reports & DB Maintenance state (Owner-locked, cleared on lock)
+    const [reportMonths, setReportMonths] = useState(3);
+    const [reportData, setReportData] = useState(null);
+    const [dbStats, setDbStats] = useState(null);
+    const [reportLoading, setReportLoading] = useState(false);
+    const [pruneBusy, setPruneBusy] = useState(false);
+    const reportsReqIdRef = useRef(0);
 
     // Inventory filters
     const [invSearch, setInvSearch] = useState('');
@@ -1452,10 +1464,96 @@ export default function App() {
         showToast('Inventory CSV exported');
     };
 
+    // Privacy safeguard: clear cached financial reports whenever locked
+    useEffect(() => {
+        if (!isOwnerLocked) return;
+        reportsReqIdRef.current += 1;
+        setReportData(null);
+        setDbStats(null);
+        setReportLoading(false);
+    }, [isOwnerLocked]);
+
+    // Race-safe shared loader for Reports & DB health stats
+    const loadReportsData = useCallback(
+        async (months = reportMonths) => {
+            if (isOwnerLockedRef.current) return;
+            const reqId = (reportsReqIdRef.current += 1);
+            setReportLoading(true);
+            try {
+                const api = getPharmaApi();
+                const [statsRes, dbRes] = await Promise.all([
+                    api.getPeriodStatistics(months),
+                    api.getDatabaseStats(),
+                ]);
+                if (reqId !== reportsReqIdRef.current || isOwnerLockedRef.current) return;
+                if (statsRes?.errorCode === 'OWNER_LOCKED' || dbRes?.errorCode === 'OWNER_LOCKED') {
+                    setReportData(null);
+                    setDbStats(null);
+                    handleOwnerLockedResponse(statsRes?.errorCode === 'OWNER_LOCKED' ? statsRes : dbRes);
+                    return;
+                }
+                if (statsRes?.ok) setReportData(statsRes);
+                if (dbRes?.ok) setDbStats(dbRes);
+            } catch (err) {
+                if (reqId !== reportsReqIdRef.current || isOwnerLockedRef.current) return;
+                console.error('Failed to load reports:', err);
+                showToast(err?.message || 'Could not load reports', 'error');
+            } finally {
+                if (reqId === reportsReqIdRef.current) {
+                    setReportLoading(false);
+                }
+            }
+        },
+        [reportMonths, handleOwnerLockedResponse, showToast]
+    );
+
+    useEffect(() => {
+        if (!isHydrated || activeView !== 'reports' || isOwnerLocked) return;
+        loadReportsData(reportMonths);
+    }, [isHydrated, activeView, isOwnerLocked, reportMonths, loadReportsData]);
+
+    const handleRequestPruneDb = () => {
+        if (pruneBusy) return;
+        requireOwner(() => {
+            setConfirmDialog({
+                title: t.archiveConfirmTitle,
+                message: t.archiveConfirmMsg,
+                danger: false,
+                onConfirm: async () => {
+                    if (pruneBusy) return;
+                    setConfirmDialog(null);
+                    setPruneBusy(true);
+                    try {
+                        const res = await getPharmaApi().pruneOldRecords({
+                            retentionMonths: 13,
+                            forceCompact: true,
+                        });
+                        if (res?.errorCode === 'OWNER_LOCKED') {
+                            handleOwnerLockedResponse(res);
+                            return;
+                        }
+                        if (!res?.ok) {
+                            showToast(res?.message || 'Could not archive database', 'error');
+                            return;
+                        }
+                        await loadReportsData(reportMonths);
+                        showToast(t.archiveSuccessToast);
+                    } catch (err) {
+                        console.error('Archive & compact failed:', err);
+                        showToast(err?.message || 'Could not archive database', 'error');
+                    } finally {
+                        setPruneBusy(false);
+                    }
+                },
+            });
+        });
+    };
+
     const navItems = [
         { id: 'scan', label: t.navScan, icon: ScanBarcode },
         { id: 'inventory', label: t.navInventory, icon: Package },
         { id: 'import', label: t.navImport, icon: Upload },
+        { id: 'reports', label: t.navReports, icon: BarChart3 },
         { id: 'settings', label: t.navSettings, icon: Settings },
     ];
     const currentNav = navItems.find((n) => n.id === activeView) || navItems[0];
@@ -1542,6 +1640,9 @@ export default function App() {
                                     <span className={`ml-auto text-[11px] font-bold tabular-nums px-1.5 py-0.5 rounded-md ${active ? 'bg-white text-[#059669]' : 'bg-[#F1F5F9] text-[#475569]'}`}>
                                         {stats.total}
                                     </span>
+                                )}
+                                {item.id === 'reports' && isOwnerLocked && (
+                                    <Lock className="w-3.5 h-3.5 ms-auto text-[#DC2626] shrink-0" />
                                 )}
                             </button>
                         );
@@ -1813,6 +1914,24 @@ export default function App() {
                             showToast={showToast}
                             isOwnerLocked={isOwnerLocked}
                             onRequestUnlock={() => setPinModalOpen(true)}
+                        />
+                    )}
+
+                    {activeView === 'reports' && (
+                        <ReportsView
+                            t={t}
+                            isRtl={isRtl}
+                            currency={settings.currency}
+                            isOwnerLocked={isOwnerLocked}
+                            onRequestUnlock={() => setPinModalOpen(true)}
+                            reportMonths={reportMonths}
+                            onChangeMonths={setReportMonths}
+                            reportData={reportData}
+                            dbStats={dbStats}
+                            reportLoading={reportLoading}
+                            pruneBusy={pruneBusy}
+                            onRefresh={() => loadReportsData(reportMonths)}
+                            onRequestPrune={handleRequestPruneDb}
                         />
                     )}
 

@@ -217,3 +217,62 @@ export function getLocalDateStamp(date = new Date()) {
     const d = String(date.getDate()).padStart(2, '0');
     return `${y}-${m}-${d}`;
 }
+
+export function formatBytes(bytes) {
+    const n = Math.max(0, Number(bytes) || 0);
+    if (n < 1024) return `${Math.round(n)} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function buildReportCsv(report, currency = 'DA') {
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const money = (v) => Number(v || 0).toFixed(2);
+    const qty = (v) => Number(v || 0);
+    const header = [
+        'Product',
+        'Code',
+        'Status',
+        'QtyBought',
+        `AvgBuyPrice(${currency})`,
+        `TotalBought(${currency})`,
+        'QtySold',
+        `AvgSellPrice(${currency})`,
+        `TotalSold(${currency})`,
+        `Net(${currency})`,
+    ];
+    const lines = [header.map(esc).join(',')];
+    const items = Array.isArray(report?.products) ? report.products : [];
+    for (const p of items) {
+        lines.push(
+            [
+                esc(p.name),
+                esc(p.code),
+                esc(p.isDeleted ? 'Deleted' : 'Active'),
+                qty(p.qtyBought),
+                money(p.avgBuyPrice),
+                money(p.totalBought),
+                qty(p.qtySold),
+                money(p.avgSellPrice),
+                money(p.totalSold),
+                money(p.net),
+            ].join(',')
+        );
+    }
+    const s = report?.summary || {};
+    lines.push(
+        [
+            esc('TOTAL'),
+            esc(''),
+            esc(''),
+            qty(s.totalPurchasesUnits),
+            '',
+            money(s.totalPurchasesCost),
+            qty(s.totalSalesUnits),
+            '',
+            money(s.totalSalesRevenue),
+            money(s.netBalance),
+        ].join(',')
+    );
+    return '\uFEFF' + lines.join('\n');
+}

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { getLocalDateStamp } from './utils/helpers.js';
+import { buildReportCsv, formatBytes, getLocalDateStamp } from './utils/helpers.js';
 
 describe('getLocalDateStamp', () => {
   it('formats single-digit month and day with leading zeros using local calendar time', () => {
@@ -13,5 +13,71 @@ describe('getLocalDateStamp', () => {
     expect(getLocalDateStamp(new Date(2026, 11, 31, 0, 5, 0, 0))).toBe('2026-12-31');
     expect(getLocalDateStamp(new Date(2026, 11, 31, 23, 59, 59, 999))).toBe('2026-12-31');
     expect(getLocalDateStamp(new Date(2024, 1, 29, 12, 0, 0, 0))).toBe('2024-02-29');
+  });
+});
+
+describe('formatBytes', () => {
+  it('formats byte, KB, and MB sizes accurately', () => {
+    expect(formatBytes(0)).toBe('0 B');
+    expect(formatBytes(512)).toBe('512 B');
+    expect(formatBytes(2048)).toBe('2.0 KB');
+    expect(formatBytes(2 * 1024 * 1024)).toBe('2.00 MB');
+  });
+});
+
+describe('buildReportCsv', () => {
+  it('produces BOM-prefixed CSV with raw numeric columns, escaped text, statuses, and TOTAL row', () => {
+    const csv = buildReportCsv(
+      {
+        products: [
+          {
+            name: 'Amoxicillin, "Special"\nBox',
+            code: '6130001',
+            isDeleted: false,
+            qtyBought: 10,
+            avgBuyPrice: 120.5,
+            totalBought: 1205,
+            qtySold: 4,
+            avgSellPrice: 180,
+            totalSold: 720,
+            net: -485,
+          },
+          {
+            name: 'Old Med',
+            code: '999',
+            isDeleted: true,
+            qtyBought: 0,
+            avgBuyPrice: 0,
+            totalBought: 0,
+            qtySold: 2,
+            avgSellPrice: 50.25,
+            totalSold: 100.5,
+            net: 100.5,
+          },
+        ],
+        summary: {
+          totalPurchasesUnits: 10,
+          totalPurchasesCost: 1205,
+          totalSalesUnits: 6,
+          totalSalesRevenue: 820.5,
+          netBalance: -384.5,
+        },
+      },
+      'DA'
+    );
+
+    expect(csv.startsWith('\uFEFF')).toBe(true);
+    expect(csv).toContain(
+      '"Product","Code","Status","QtyBought","AvgBuyPrice(DA)","TotalBought(DA)","QtySold","AvgSellPrice(DA)","TotalSold(DA)","Net(DA)"'
+    );
+    expect(csv).toContain(
+      '"Amoxicillin, ""Special""\nBox","6130001","Active",10,120.50,1205.00,4,180.00,720.00,-485.00'
+    );
+    expect(csv).toContain(
+      '"Old Med","999","Deleted",0,0.00,0.00,2,50.25,100.50,100.50'
+    );
+    expect(csv).toContain(
+      '"TOTAL","","",10,,1205.00,6,,820.50,-384.50'
+    );
   });
 });
