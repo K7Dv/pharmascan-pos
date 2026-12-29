@@ -103,7 +103,7 @@ export default function ReportsView({
                 <div className="flex flex-wrap items-center gap-3 min-w-0">
                     <h2 className="text-base font-bold text-[#0F172A]">{t.reportsTitle}</h2>
                     {reportData?.startDate && reportData?.endDate && (
-                        <span className="px-2.5 py-0.5 rounded-md bg-[#F1F5F9] border border-[#E2E8F0] font-mono text-[11px] font-semibold text-[#475569]">
+                        <span dir="ltr" className="px-2.5 py-0.5 rounded-md bg-[#F1F5F9] border border-[#E2E8F0] font-mono text-[11px] font-semibold text-[#475569]">
                             {reportData.startDate} → {reportData.endDate}
                         </span>
                     )}
@@ -184,7 +184,7 @@ export default function ReportsView({
                         {formatPrice(summary.netBalance, currency)}
                     </div>
                     <div className="text-[11px] text-[#94A3B8] mt-1 font-mono">
-                        {reportData ? `${reportData.months}m` : `${reportMonths}m`}
+                        {t.monthsShort.replace('{count}', String(reportData ? reportData.months : reportMonths))}
                     </div>
                 </div>
             </div>
@@ -194,35 +194,29 @@ export default function ReportsView({
                 <div className="px-5 py-4 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
                     <h3 className="text-sm font-bold text-[#0F172A]">{t.productBreakdownTitle}</h3>
                     <div className="relative w-full sm:w-64">
-                        <Search
-                            className={`w-3.5 h-3.5 text-[#94A3B8] absolute top-2.5 ${
-                                isRtl ? 'right-3' : 'left-3'
-                            }`}
-                        />
+                        <Search className="w-3.5 h-3.5 text-[#94A3B8] absolute top-2.5 start-3 pointer-events-none" />
                         <input
                             type="text"
                             value={productFilter}
                             onChange={(e) => setProductFilter(e.target.value)}
                             placeholder={t.filterProductsPlaceholder}
-                            className={`w-full h-8.5 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg ${
-                                isRtl ? 'pr-8 pl-3' : 'pl-8 pr-3'
-                            } text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#059669] focus:ring-2 focus:ring-[#059669]/25`}
+                            className="w-full h-8.5 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg ps-8 pe-3 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#059669] focus:ring-2 focus:ring-[#059669]/25"
                         />
                     </div>
                 </div>
 
                 <div className="overflow-x-auto">
-                    <table className="w-full text-xs text-left">
+                    <table className="w-full text-xs text-start">
                         <thead className="bg-[#F1F5F9] border-b border-[#E2E8F0] text-[11px] font-bold uppercase tracking-wider text-[#475569]">
                             <tr>
                                 <th className="px-5 py-3">{t.colProduct}</th>
-                                <th className="px-3 py-3 text-right">{t.colQtyBought}</th>
-                                <th className="px-3 py-3 text-right">{t.colAvgBuy}</th>
-                                <th className="px-3 py-3 text-right">{t.colTotalBought}</th>
-                                <th className="px-3 py-3 text-right">{t.colQtySold}</th>
-                                <th className="px-3 py-3 text-right">{t.colAvgSell}</th>
-                                <th className="px-3 py-3 text-right">{t.colTotalSold}</th>
-                                <th className="px-5 py-3 text-right">{t.colNet}</th>
+                                <th className="px-3 py-3 text-end">{t.colQtyBought}</th>
+                                <th className="px-3 py-3 text-end">{t.colAvgBuy}</th>
+                                <th className="px-3 py-3 text-end">{t.colTotalBought}</th>
+                                <th className="px-3 py-3 text-end">{t.colQtySold}</th>
+                                <th className="px-3 py-3 text-end">{t.colAvgSell}</th>
+                                <th className="px-3 py-3 text-end">{t.colTotalSold}</th>
+                                <th className="px-5 py-3 text-end">{t.colNet}</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-[#E2E8F0]">
@@ -238,25 +232,25 @@ export default function ReportsView({
                                             )}
                                         </div>
                                         {p.code && (
-                                            <div className="font-mono text-[11px] text-[#94A3B8] mt-0.5">{p.code}</div>
+                                            <div dir="ltr" className="font-mono text-[11px] text-[#94A3B8] mt-0.5 text-start">{p.code}</div>
                                         )}
                                     </td>
-                                    <td className="px-3 py-3 text-right tabular-nums text-[#0F172A]">{p.qtyBought}</td>
-                                    <td className="px-3 py-3 text-right tabular-nums text-[#475569]">
+                                    <td className="px-3 py-3 text-end tabular-nums text-[#0F172A]">{p.qtyBought}</td>
+                                    <td className="px-3 py-3 text-end tabular-nums text-[#475569]">
                                         {formatPrice(p.avgBuyPrice, currency)}
                                     </td>
-                                    <td className="px-3 py-3 text-right tabular-nums font-semibold text-[#0F172A]">
+                                    <td className="px-3 py-3 text-end tabular-nums font-semibold text-[#0F172A]">
                                         {formatPrice(p.totalBought, currency)}
                                     </td>
-                                    <td className="px-3 py-3 text-right tabular-nums text-[#0F172A]">{p.qtySold}</td>
-                                    <td className="px-3 py-3 text-right tabular-nums text-[#475569]">
+                                    <td className="px-3 py-3 text-end tabular-nums text-[#0F172A]">{p.qtySold}</td>
+                                    <td className="px-3 py-3 text-end tabular-nums text-[#475569]">
                                         {formatPrice(p.avgSellPrice, currency)}
                                     </td>
-                                    <td className="px-3 py-3 text-right tabular-nums font-semibold text-[#059669]">
+                                    <td className="px-3 py-3 text-end tabular-nums font-semibold text-[#059669]">
                                         {formatPrice(p.totalSold, currency)}
                                     </td>
                                     <td
-                                        className={`px-5 py-3 text-right tabular-nums font-extrabold ${
+                                        className={`px-5 py-3 text-end tabular-nums font-extrabold ${
                                             Number(p.net || 0) >= 0 ? 'text-[#059669]' : 'text-[#DC2626]'
                                         }`}
                                     >
@@ -282,27 +276,27 @@ export default function ReportsView({
                     <h3 className="text-sm font-bold text-[#0F172A]">{t.monthlyTrendTitle}</h3>
                 </div>
                 <div className="overflow-x-auto">
-                    <table className="w-full text-xs text-left">
+                    <table className="w-full text-xs text-start">
                         <thead className="bg-[#F1F5F9] border-b border-[#E2E8F0] text-[11px] font-bold uppercase tracking-wider text-[#475569]">
                             <tr>
                                 <th className="px-5 py-2.5">{t.colMonth}</th>
-                                <th className="px-4 py-2.5 text-right">{t.kpiTotalPurchases}</th>
-                                <th className="px-4 py-2.5 text-right">{t.kpiTotalSales}</th>
-                                <th className="px-5 py-2.5 text-right">{t.colNet}</th>
+                                <th className="px-4 py-2.5 text-end">{t.kpiTotalPurchases}</th>
+                                <th className="px-4 py-2.5 text-end">{t.kpiTotalSales}</th>
+                                <th className="px-5 py-2.5 text-end">{t.colNet}</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-[#E2E8F0]">
                             {monthly.map((m) => (
                                 <tr key={m.month} className="hover:bg-[#F8FAFC]">
-                                    <td className="px-5 py-2.5 font-mono font-bold text-[#0F172A]">{m.month}</td>
-                                    <td className="px-4 py-2.5 text-right tabular-nums text-[#0F172A]">
+                                    <td dir="ltr" className="px-5 py-2.5 font-mono font-bold text-[#0F172A] text-start">{m.month}</td>
+                                    <td className="px-4 py-2.5 text-end tabular-nums text-[#0F172A]">
                                         {formatPrice(m.purchasesTotal, currency)}
                                     </td>
-                                    <td className="px-4 py-2.5 text-right tabular-nums font-semibold text-[#059669]">
+                                    <td className="px-4 py-2.5 text-end tabular-nums font-semibold text-[#059669]">
                                         {formatPrice(m.salesTotal, currency)}
                                     </td>
                                     <td
-                                        className={`px-5 py-2.5 text-right tabular-nums font-extrabold ${
+                                        className={`px-5 py-2.5 text-end tabular-nums font-extrabold ${
                                             Number(m.net || 0) >= 0 ? 'text-[#059669]' : 'text-[#DC2626]'
                                         }`}
                                     >
@@ -330,13 +324,13 @@ export default function ReportsView({
                         <h3 className="text-sm font-bold text-[#0F172A]">{t.archivedMonthsTitle}</h3>
                     </div>
                     <div className="overflow-x-auto">
-                        <table className="w-full text-xs text-left">
+                        <table className="w-full text-xs text-start">
                             <thead className="bg-[#F1F5F9] border-b border-[#E2E8F0] text-[11px] font-bold uppercase tracking-wider text-[#475569]">
                                 <tr>
                                     <th className="px-5 py-2.5">{t.colMonth}</th>
-                                    <th className="px-4 py-2.5 text-right">{t.kpiTotalPurchases}</th>
-                                    <th className="px-4 py-2.5 text-right">{t.kpiTotalSales}</th>
-                                    <th className="px-5 py-2.5 text-right">{t.colNet}</th>
+                                    <th className="px-4 py-2.5 text-end">{t.kpiTotalPurchases}</th>
+                                    <th className="px-4 py-2.5 text-end">{t.kpiTotalSales}</th>
+                                    <th className="px-5 py-2.5 text-end">{t.colNet}</th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-[#E2E8F0]">
@@ -344,15 +338,15 @@ export default function ReportsView({
                                     const net = Number(m.salesTotal || 0) - Number(m.purchasesTotal || 0);
                                     return (
                                         <tr key={m.month} className="hover:bg-[#F8FAFC]">
-                                            <td className="px-5 py-2.5 font-mono font-bold text-[#475569]">{m.month}</td>
-                                            <td className="px-4 py-2.5 text-right tabular-nums text-[#0F172A]">
+                                            <td dir="ltr" className="px-5 py-2.5 font-mono font-bold text-[#475569] text-start">{m.month}</td>
+                                            <td className="px-4 py-2.5 text-end tabular-nums text-[#0F172A]">
                                                 {formatPrice(m.purchasesTotal, currency)}
                                             </td>
-                                            <td className="px-4 py-2.5 text-right tabular-nums text-[#059669] font-semibold">
+                                            <td className="px-4 py-2.5 text-end tabular-nums text-[#059669] font-semibold">
                                                 {formatPrice(m.salesTotal, currency)}
                                             </td>
                                             <td
-                                                className={`px-5 py-2.5 text-right tabular-nums font-extrabold ${
+                                                className={`px-5 py-2.5 text-end tabular-nums font-extrabold ${
                                                     net >= 0 ? 'text-[#059669]' : 'text-[#DC2626]'
                                                 }`}
                                             >

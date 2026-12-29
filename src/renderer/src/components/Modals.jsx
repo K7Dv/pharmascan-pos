@@ -65,11 +65,11 @@ export function QuickAddModal({ parsed, currency, t, onClose, onSave }) {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                         <div className="sm:col-span-2">
                             <label className="block text-xs font-semibold text-slate-600 mb-1">{t.codeGtin} *</label>
-                            <input type="text" required value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] font-mono text-sm bg-slate-50" />
+                            <input type="text" dir="ltr" required value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] font-mono text-sm bg-slate-50" />
                         </div>
                         <div className="sm:col-span-2">
                             <label className="block text-xs font-semibold text-slate-600 mb-1">{t.productName} *</label>
-                            <input ref={nameRef} type="text" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Ibuprofen 400mg Tabs" className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm focus:outline-none focus:ring-2 focus:ring-[#059669]/25 focus:border-[#059669]" />
+                            <input ref={nameRef} type="text" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder={t.productNamePlaceholder} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm focus:outline-none focus:ring-2 focus:ring-[#059669]/25 focus:border-[#059669]" />
                         </div>
                         <div className="sm:col-span-2">
                             <label className="block text-xs font-semibold text-slate-600 mb-1">{t.dciLabel}</label>
@@ -98,11 +98,11 @@ export function QuickAddModal({ parsed, currency, t, onClose, onSave }) {
                         </div>
                         <div>
                             <label className="block text-xs font-semibold text-slate-600 mb-1">{t.tagsComma}</label>
-                            <input type="text" value={form.tags} onChange={(e) => setForm({ ...form, tags: e.target.value })} placeholder="OTC, Pain Relief" className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm" />
+                            <input type="text" value={form.tags} onChange={(e) => setForm({ ...form, tags: e.target.value })} placeholder={t.tagsPlaceholder} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm" />
                         </div>
                         <div>
                             <label className="block text-xs font-semibold text-slate-600 mb-1">{t.brandForm}</label>
-                            <input type="text" value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} placeholder="Lab · 20 Tabs" className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm" />
+                            <input type="text" value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} placeholder={t.brandPlaceholder} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm" />
                         </div>
                     </div>
 
@@ -119,8 +119,8 @@ export function QuickAddModal({ parsed, currency, t, onClose, onSave }) {
                         </div>
                         {localBatches.map((b, i) => (
                             <div key={b.id} className="grid grid-cols-12 gap-2 items-center">
-                                <input type="text" placeholder={t.lot} value={b.lot} onChange={(e) => setLocalBatches((prev) => prev.map((x, idx) => (idx === i ? { ...x, lot: e.target.value } : x)))} className="col-span-4 h-9 px-2.5 rounded-lg border border-[#E2E8F0] text-xs font-mono" />
-                                <input type="date" value={b.expiry} onChange={(e) => setLocalBatches((prev) => prev.map((x, idx) => (idx === i ? { ...x, expiry: e.target.value } : x)))} className="col-span-4 h-9 px-2 rounded-lg border border-[#E2E8F0] text-xs font-mono" />
+                                <input type="text" dir="ltr" placeholder={t.lot} value={b.lot} onChange={(e) => setLocalBatches((prev) => prev.map((x, idx) => (idx === i ? { ...x, lot: e.target.value } : x)))} className="col-span-4 h-9 px-2.5 rounded-lg border border-[#E2E8F0] text-xs font-mono" />
+                                <input type="date" dir="ltr" value={b.expiry} onChange={(e) => setLocalBatches((prev) => prev.map((x, idx) => (idx === i ? { ...x, expiry: e.target.value } : x)))} className="col-span-4 h-9 px-2 rounded-lg border border-[#E2E8F0] text-xs font-mono" />
                                 <input type="number" min={1} step={1} required placeholder={t.qtyLabel} value={b.qty} onChange={(e) => setLocalBatches((prev) => prev.map((x, idx) => (idx === i ? { ...x, qty: e.target.value } : x)))} className="col-span-3 h-9 px-2 rounded-lg border border-[#E2E8F0] text-xs font-bold tabular-nums" />
                                 <button type="button" onClick={() => setLocalBatches((prev) => prev.filter((_, idx) => idx !== i))} className="col-span-1 text-[#94A3B8] hover:text-[#DC2626] flex justify-center">
                                     <Trash2 className="w-4 h-4" />
@@ -185,11 +185,11 @@ export function AddBatchModal({ product, initialBatch = null, currency = 'DA', t
                 <div className="p-5 grid grid-cols-2 gap-3">
                     <div>
                         <label className="block text-xs font-semibold text-slate-600 mb-1">{t.lot}</label>
-                        <input type="text" required={!form.expiry.trim()} value={form.lot} onChange={(e) => setForm({ ...form, lot: e.target.value })} placeholder="LOT-26A" className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm font-mono" />
+                        <input type="text" dir="ltr" required={!form.expiry.trim()} value={form.lot} onChange={(e) => setForm({ ...form, lot: e.target.value })} placeholder="LOT-26A" className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm font-mono" />
                     </div>
                     <div>
                         <label className="block text-xs font-semibold text-slate-600 mb-1">{t.expiry}</label>
-                        <input type="date" required={!form.lot.trim()} value={form.expiry} onChange={(e) => setForm({ ...form, expiry: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm font-mono" />
+                        <input type="date" dir="ltr" required={!form.lot.trim()} value={form.expiry} onChange={(e) => setForm({ ...form, expiry: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm font-mono" />
                     </div>
                     <div>
                         <label className="block text-xs font-semibold text-slate-600 mb-1">{t.initialStock}</label>
@@ -197,7 +197,7 @@ export function AddBatchModal({ product, initialBatch = null, currency = 'DA', t
                     </div>
                     <div>
                         <label className="block text-xs font-semibold text-slate-600 mb-1">{t.serial}</label>
-                        <input type="text" value={form.serial} onChange={(e) => setForm({ ...form, serial: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm font-mono" />
+                        <input type="text" dir="ltr" value={form.serial} onChange={(e) => setForm({ ...form, serial: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm font-mono" />
                     </div>
                     <div className="col-span-2">
                         <label className="block text-xs font-semibold text-slate-600 mb-1">{t.batchUnitCostLabel} ({currency})</label>
@@ -295,7 +295,7 @@ export function EditProductModal({ product, batches, currency, t, onClose, onSav
                         </div>
                         <div>
                             <label className="block text-xs font-semibold text-slate-600 mb-1">{t.purchasePriceLabel} ({currency})</label>
-                            <input type="number" min="0" step="0.01" value={form.purchasePriceInput} onChange={(e) => setForm({ ...form, purchasePriceInput: e.target.value })} placeholder={`Default: ${form.providerPrice}`} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm tabular-nums placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#059669]/25 focus:border-[#059669]" />
+                            <input type="number" min="0" step="0.01" value={form.purchasePriceInput} onChange={(e) => setForm({ ...form, purchasePriceInput: e.target.value })} placeholder={t.defaultPriceHint.replace('{price}', String(form.providerPrice))} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm tabular-nums placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#059669]/25 focus:border-[#059669]" />
                         </div>
                         <div className="sm:col-span-2">
                             <div className="flex items-center justify-between mb-1">
@@ -306,7 +306,7 @@ export function EditProductModal({ product, batches, currency, t, onClose, onSav
                                     </button>
                                 )}
                             </div>
-                            <input type="number" step="0.01" value={form.customPriceInput} onChange={(e) => setForm({ ...form, customPriceInput: e.target.value })} placeholder={`Default: ${form.providerPrice}`} className="w-full h-10 px-3 rounded-xl border border-[#059669] text-sm font-bold tabular-nums bg-[#ECFDF5]" />
+                            <input type="number" step="0.01" value={form.customPriceInput} onChange={(e) => setForm({ ...form, customPriceInput: e.target.value })} placeholder={t.defaultPriceHint.replace('{price}', String(form.providerPrice))} className="w-full h-10 px-3 rounded-xl border border-[#059669] text-sm font-bold tabular-nums bg-[#ECFDF5]" />
                         </div>
                         <div className="sm:col-span-2">
                             <label className="block text-xs font-semibold text-slate-600 mb-1">{t.tagsComma}</label>
@@ -331,8 +331,8 @@ export function EditProductModal({ product, batches, currency, t, onClose, onSav
                         </div>
                         {localBatches.map((b, i) => (
                             <div key={b.id} className="grid grid-cols-12 gap-2 items-center">
-                                <input type="text" placeholder={t.lot} value={b.lot} onChange={(e) => setLocalBatches((prev) => prev.map((x, idx) => (idx === i ? { ...x, lot: e.target.value } : x)))} className="col-span-4 h-9 px-2.5 rounded-lg border border-[#E2E8F0] text-xs font-mono" />
-                                <input type="date" value={b.expiry} onChange={(e) => setLocalBatches((prev) => prev.map((x, idx) => (idx === i ? { ...x, expiry: e.target.value } : x)))} className="col-span-4 h-9 px-2 rounded-lg border border-[#E2E8F0] text-xs font-mono" />
+                                <input type="text" dir="ltr" placeholder={t.lot} value={b.lot} onChange={(e) => setLocalBatches((prev) => prev.map((x, idx) => (idx === i ? { ...x, lot: e.target.value } : x)))} className="col-span-4 h-9 px-2.5 rounded-lg border border-[#E2E8F0] text-xs font-mono" />
+                                <input type="date" dir="ltr" value={b.expiry} onChange={(e) => setLocalBatches((prev) => prev.map((x, idx) => (idx === i ? { ...x, expiry: e.target.value } : x)))} className="col-span-4 h-9 px-2 rounded-lg border border-[#E2E8F0] text-xs font-mono" />
                                 <input type="number" min={1} step={1} required placeholder={t.qtyLabel} value={b.qty} onChange={(e) => setLocalBatches((prev) => prev.map((x, idx) => (idx === i ? { ...x, qty: e.target.value } : x)))} className="col-span-3 h-9 px-2 rounded-lg border border-[#E2E8F0] text-xs font-bold tabular-nums" />
                                 <button type="button" onClick={() => setLocalBatches((prev) => prev.filter((_, idx) => idx !== i))} className="col-span-1 text-[#94A3B8] hover:text-[#DC2626] flex justify-center">
                                     <Trash2 className="w-4 h-4" />
@@ -450,6 +450,7 @@ export function OwnerPinModal({ t, onClose, onUnlock }) {
                                 setPin(e.target.value.replace(/\D/g, ''));
                                 if (error) setError('');
                             }}
+                            dir="ltr"
                             placeholder={t.ownerPinPlaceholder}
                             className="w-full h-11 px-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] text-center text-lg font-mono font-bold tracking-[0.4em] text-[#0F172A] placeholder:tracking-normal placeholder:text-xs placeholder:font-sans placeholder:text-[#94A3B8] focus:outline-none focus:border-[#059669] focus:ring-2 focus:ring-[#059669]/25"
                         />

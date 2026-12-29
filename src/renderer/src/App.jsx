@@ -230,10 +230,10 @@ export default function App() {
                 }
             } catch (err) {
                 if (isCancelled()) return;
-                setLoadError(err?.message || 'Could not open local SQLite database.');
+                setLoadError(err?.message || t.errOpenDb);
             }
         },
-        [applyDatabaseState, refreshTodaySummary]
+        [applyDatabaseState, refreshTodaySummary, t.errOpenDb]
     );
 
     // Refresh Today's Summary when returning to Scan Counter after midnight rollover
@@ -259,9 +259,9 @@ export default function App() {
                 setPinModalOpen(true);
                 return;
             }
-            showToast('Failed to save changes to local SQLite database', 'error');
+            showToast(t.errSaveDb, 'error');
         },
-        [showToast, t.ownerLockedToast]
+        [showToast, t.ownerLockedToast, t.errSaveDb]
     );
 
     const closePinModal = useCallback(() => {
@@ -585,7 +585,7 @@ export default function App() {
             if (!res || !res.ok) {
                 if (res?.state) applyDatabaseState(res.state);
                 const code = res?.errorCode;
-                let msg = res?.message || 'Could not complete sale';
+                let msg = res?.message || t.errCompleteSale;
                 if (code === 'OUT_OF_STOCK') msg = t.outOfStockCannotSell;
                 else if (code === 'INSUFFICIENT_STOCK') {
                     msg = t.errInsufficientStock.replace('{count}', String(res?.details?.available ?? 0));
@@ -606,7 +606,7 @@ export default function App() {
             setInputFocused(false);
         } catch (err) {
             console.error('Complete sale failed:', err);
-            showToast(err?.message || 'Could not complete sale', 'error');
+            showToast(err?.message || t.errCompleteSale, 'error');
         } finally {
             setSaleBusy(false);
         }
@@ -840,13 +840,13 @@ export default function App() {
                 }
                 if (!res?.ok) {
                     if (res?.state) applyDatabaseState(res.state);
-                    showToast(res?.message || 'Could not update batch quantity', 'error');
+                    showToast(res?.message || t.errUpdateBatchQty, 'error');
                     return;
                 }
                 if (res.state) applyDatabaseState(res.state);
             } catch (err) {
                 console.error('Failed to adjust batch qty:', err);
-                showToast(err?.message || 'Could not update batch quantity', 'error');
+                showToast(err?.message || t.errUpdateBatchQty, 'error');
             }
         });
     };
@@ -861,13 +861,13 @@ export default function App() {
                 }
                 if (!res?.ok) {
                     if (res?.state) applyDatabaseState(res.state);
-                    showToast(res?.message || 'Could not update stock', 'error');
+                    showToast(res?.message || t.errUpdateStock, 'error');
                     return;
                 }
                 if (res.state) applyDatabaseState(res.state);
             } catch (err) {
                 console.error('Failed to adjust product stock:', err);
-                showToast(err?.message || 'Could not update stock', 'error');
+                showToast(err?.message || t.errUpdateStock, 'error');
             }
         });
     };
@@ -894,13 +894,13 @@ export default function App() {
                 }
                 if (!res?.ok) {
                     if (res?.state) applyDatabaseState(res.state);
-                    showToast(res?.message || 'Failed to add tag', 'error');
+                    showToast(res?.message || t.errAddTag, 'error');
                     return;
                 }
                 if (res.state) applyDatabaseState(res.state);
             } catch (err) {
                 console.error('Failed to add tag:', err);
-                showToast(err?.message || 'Failed to add tag', 'error');
+                showToast(err?.message || t.errAddTag, 'error');
             }
         });
     };
@@ -922,13 +922,13 @@ export default function App() {
                 }
                 if (!res?.ok) {
                     if (res?.state) applyDatabaseState(res.state);
-                    showToast(res?.message || 'Failed to remove tag', 'error');
+                    showToast(res?.message || t.errRemoveTag, 'error');
                     return;
                 }
                 if (res.state) applyDatabaseState(res.state);
             } catch (err) {
                 console.error('Failed to remove tag:', err);
-                showToast(err?.message || 'Failed to remove tag', 'error');
+                showToast(err?.message || t.errRemoveTag, 'error');
             }
         });
     };
@@ -988,7 +988,7 @@ export default function App() {
             }
             if (!res?.ok) {
                 if (res?.state) applyDatabaseState(res.state);
-                showToast(res?.message || 'Could not save product', 'error');
+                showToast(res?.message || t.errSaveProduct, 'error');
                 return;
             }
             if (res.state) applyDatabaseState(res.state);
@@ -996,10 +996,10 @@ export default function App() {
             setActiveProductId(res.product?.id || newId);
             setActiveView('scan');
             playAudioTone('ok', settings.audioEnabled);
-            showToast(`Added "${newProduct.name}"`);
+            showToast(t.toastProductAdded.replace('{name}', newProduct.name));
         } catch (err) {
             console.error('Quick-add save failed:', err);
-            showToast(err?.message || 'Could not save product', 'error');
+            showToast(err?.message || t.errSaveProduct, 'error');
         }
     };
 
@@ -1032,15 +1032,15 @@ export default function App() {
             }
             if (!res?.ok) {
                 if (res?.state) applyDatabaseState(res.state);
-                showToast(res?.message || 'Could not update product', 'error');
+                showToast(res?.message || t.errUpdateProduct, 'error');
                 return;
             }
             if (res.state) applyDatabaseState(res.state);
             setEditModalProduct(null);
-            showToast(`Updated "${updated.name}"`);
+            showToast(t.toastProductUpdated.replace('{name}', updated.name));
         } catch (err) {
             console.error('Edit product save failed:', err);
-            showToast(err?.message || 'Could not update product', 'error');
+            showToast(err?.message || t.errUpdateProduct, 'error');
         }
     };
 
@@ -1067,15 +1067,15 @@ export default function App() {
             }
             if (!res?.ok) {
                 if (res?.state) applyDatabaseState(res.state);
-                showToast(res?.message || 'Could not add batch', 'error');
+                showToast(res?.message || t.errAddBatch, 'error');
                 return;
             }
             if (res.state) applyDatabaseState(res.state);
             setAddBatchModal(null);
-            showToast(`Batch added to "${product.name}"`);
+            showToast(t.toastBatchAdded.replace('{name}', product.name));
         } catch (err) {
             console.error('Add batch failed:', err);
-            showToast(err?.message || 'Could not add batch', 'error');
+            showToast(err?.message || t.errAddBatch, 'error');
         }
     };
 
@@ -1083,7 +1083,7 @@ export default function App() {
         requireOwner(() => {
             setConfirmDialog({
                 title: t.confirmDelete,
-                message: `Delete "${prod.name}" (${prod.code}) and all associated batches?`,
+                message: t.confirmDeleteMsg.replace('{name}', prod.name).replace('{code}', prod.code),
                 danger: true,
                 onConfirm: async () => {
                     setConfirmDialog(null);
@@ -1095,7 +1095,7 @@ export default function App() {
                         }
                         if (!res?.ok) {
                             if (res?.state) applyDatabaseState(res.state);
-                            showToast(res?.message || 'Could not delete product', 'error');
+                            showToast(res?.message || t.errDeleteProduct, 'error');
                             return;
                         }
                         if (res.state) applyDatabaseState(res.state);
@@ -1103,10 +1103,10 @@ export default function App() {
                             setActiveProductId(null);
                             setLastParsedScan(null);
                         }
-                        showToast(`Deleted "${prod.name}"`, 'info');
+                        showToast(t.toastProductDeleted.replace('{name}', prod.name), 'info');
                     } catch (err) {
                         console.error('Delete product failed:', err);
-                        showToast(err?.message || 'Could not delete product', 'error');
+                        showToast(err?.message || t.errDeleteProduct, 'error');
                     }
                 },
             });
@@ -1194,7 +1194,7 @@ export default function App() {
             }
         } catch (err) {
             console.error('Spreadsheet read failed:', err);
-            showToast(err?.message || 'Could not read spreadsheet file', 'error');
+            showToast(err?.message || t.errReadSpreadsheet, 'error');
         }
     };
 
@@ -1207,7 +1207,7 @@ export default function App() {
             autoMapHeaders(parsed.headers);
         } catch (err) {
             console.error('Sheet switch failed:', err);
-            showToast(err?.message || 'Could not read selected sheet', 'error');
+            showToast(err?.message || t.errReadSheet, 'error');
         }
     };
 
@@ -1324,7 +1324,7 @@ export default function App() {
             }
         } catch (err) {
             console.error('Supplier import failed:', err);
-            showToast(err?.message || 'Import failed', 'error');
+            showToast(err?.message || t.errImportFailed, 'error');
         }
     };
 
@@ -1335,11 +1335,11 @@ export default function App() {
         try {
             const res = await getPharmaApi().backupNow();
             if (res?.fileName) {
-                showToast(`Backup saved: ${res.fileName}`);
+                showToast(t.toastBackupSaved.replace('{file}', res.fileName));
             }
         } catch (err) {
             console.error('Backup failed:', err);
-            showToast(err?.message || 'Backup failed', 'error');
+            showToast(err?.message || t.errBackupFailed, 'error');
         } finally {
             setBackupBusy(false);
         }
@@ -1368,11 +1368,11 @@ export default function App() {
                             setActiveProductId(null);
                             setLastParsedScan(null);
                             refreshTodaySummary();
-                            showToast(`Restored from ${res.restoredFrom}`);
+                            showToast(t.toastRestoredFrom.replace('{file}', res.restoredFrom));
                         }
                     } catch (err) {
                         console.error('Restore failed:', err);
-                        showToast(err?.message || 'Restore failed', 'error');
+                        showToast(err?.message || t.errRestoreFailed, 'error');
                     } finally {
                         setBackupBusy(false);
                     }
@@ -1390,7 +1390,7 @@ export default function App() {
                     return;
                 }
                 if (!res?.ok) {
-                    showToast(res?.message || 'Invalid JSON backup', 'error');
+                    showToast(res?.message || t.errInvalidJsonBackup, 'error');
                     return;
                 }
                 if (res.state) applyDatabaseState(res.state);
@@ -1399,10 +1399,10 @@ export default function App() {
                 setActiveProductId(null);
                 setLastParsedScan(null);
                 refreshTodaySummary();
-                showToast('Backup restored successfully');
+                showToast(t.toastBackupRestored);
             } catch (err) {
                 console.error('JSON restore failed:', err);
-                showToast(err?.message || 'Invalid JSON backup', 'error');
+                showToast(err?.message || t.errInvalidJsonBackup, 'error');
             }
         });
     };
@@ -1411,7 +1411,7 @@ export default function App() {
         requireOwner(() => {
             setConfirmDialog({
                 title: t.resetDemo,
-                message: 'Restore the Algerian pharmacy demo catalog and batches?',
+                message: t.resetDemoConfirmMsg,
                 danger: false,
                 onConfirm: async () => {
                     setConfirmDialog(null);
@@ -1422,7 +1422,7 @@ export default function App() {
                             return;
                         }
                         if (!res?.ok) {
-                            showToast(res?.message || 'Could not reset demo data', 'error');
+                            showToast(res?.message || t.errResetDemo, 'error');
                             return;
                         }
                         if (res.state) applyDatabaseState(res.state);
@@ -1431,10 +1431,10 @@ export default function App() {
                         setActiveProductId(null);
                         setLastParsedScan(null);
                         refreshTodaySummary();
-                        showToast('Demo data restored');
+                        showToast(t.toastDemoRestored);
                     } catch (err) {
                         console.error('Reset demo failed:', err);
-                        showToast(err?.message || 'Could not reset demo data', 'error');
+                        showToast(err?.message || t.errResetDemo, 'error');
                     }
                 },
             });
@@ -1445,7 +1445,7 @@ export default function App() {
         requireOwner(() => {
             setConfirmDialog({
                 title: t.clearAll,
-                message: 'Delete ALL products, batches, and history from local storage?',
+                message: t.clearAllConfirmMsg,
                 danger: true,
                 onConfirm: async () => {
                     setConfirmDialog(null);
@@ -1456,7 +1456,7 @@ export default function App() {
                             return;
                         }
                         if (!res?.ok) {
-                            showToast(res?.message || 'Could not clear data', 'error');
+                            showToast(res?.message || t.errClearAll, 'error');
                             return;
                         }
                         if (res.state) applyDatabaseState(res.state);
@@ -1465,10 +1465,10 @@ export default function App() {
                         setActiveProductId(null);
                         setLastParsedScan(null);
                         refreshTodaySummary();
-                        showToast('All local data cleared', 'info');
+                        showToast(t.toastAllDataCleared, 'info');
                     } catch (err) {
                         console.error('Clear all failed:', err);
-                        showToast(err?.message || 'Could not clear data', 'error');
+                        showToast(err?.message || t.errClearAll, 'error');
                     }
                 },
             });
@@ -1481,7 +1481,7 @@ export default function App() {
             `pharmascan-backup-${new Date().toISOString().slice(0, 10)}.json`,
             'application/json'
         );
-        showToast('Backup JSON downloaded');
+        showToast(t.toastJsonExported);
     };
 
     const exportInventoryCsv = () => {
@@ -1509,7 +1509,7 @@ export default function App() {
             `pharmascan-inventory-${new Date().toISOString().slice(0, 10)}.csv`,
             'text/csv;charset=utf-8;'
         );
-        showToast('Inventory CSV exported');
+        showToast(t.toastCsvExported);
     };
 
     // Privacy safeguard: clear cached financial reports whenever locked
@@ -1545,14 +1545,14 @@ export default function App() {
             } catch (err) {
                 if (reqId !== reportsReqIdRef.current || isOwnerLockedRef.current) return;
                 console.error('Failed to load reports:', err);
-                showToast(err?.message || 'Could not load reports', 'error');
+                showToast(err?.message || t.errLoadReports, 'error');
             } finally {
                 if (reqId === reportsReqIdRef.current) {
                     setReportLoading(false);
                 }
             }
         },
-        [reportMonths, handleOwnerLockedResponse, showToast]
+        [reportMonths, handleOwnerLockedResponse, showToast, t.errLoadReports]
     );
 
     useEffect(() => {
@@ -1581,14 +1581,14 @@ export default function App() {
                             return;
                         }
                         if (!res?.ok) {
-                            showToast(res?.message || 'Could not archive database', 'error');
+                            showToast(res?.message || t.errArchiveDb, 'error');
                             return;
                         }
                         await loadReportsData(reportMonths);
                         showToast(t.archiveSuccessToast);
                     } catch (err) {
                         console.error('Archive & compact failed:', err);
-                        showToast(err?.message || 'Could not archive database', 'error');
+                        showToast(err?.message || t.errArchiveDb, 'error');
                     } finally {
                         setPruneBusy(false);
                     }
@@ -1621,17 +1621,17 @@ export default function App() {
                     </div>
                     {loadError ? (
                         <>
-                            <h2 className="text-base font-bold text-[#0F172A]">Local Database Error</h2>
+                            <h2 className="text-base font-bold text-[#0F172A]">{t.dbErrorTitle}</h2>
                             <p className="text-xs text-[#475569] leading-relaxed">{loadError}</p>
                             <button
                                 onClick={() => hydrateFromDatabase()}
                                 className="px-4 py-2 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-xs font-bold shadow-xs transition-colors"
                             >
-                                Retry
+                                {t.retryBtn}
                             </button>
                         </>
                     ) : (
-                        <p className="text-sm font-semibold text-[#475569]">Loading local pharmacy database…</p>
+                        <p className="text-sm font-semibold text-[#475569]">{t.loadingDb}</p>
                     )}
                 </div>
             </div>
@@ -1646,10 +1646,8 @@ export default function App() {
 
             {/* LEFT SIDEBAR */}
             <aside
-                className={`fixed lg:static inset-y-0 ${
-                    isRtl ? 'right-0 border-l' : 'left-0 border-r'
-                } z-40 w-[240px] bg-white border-[#E2E8F0] flex flex-col transition-transform duration-200 shrink-0 ${
-                    sidebarOpen ? 'translate-x-0' : isRtl ? 'translate-x-full lg:translate-x-0' : '-translate-x-full lg:translate-x-0'
+                className={`fixed lg:static inset-y-0 start-0 border-e z-40 w-[240px] bg-white border-[#E2E8F0] flex flex-col transition-transform duration-200 shrink-0 ${
+                    sidebarOpen ? 'translate-x-0' : 'ltr:-translate-x-full rtl:translate-x-full lg:translate-x-0'
                 }`}
             >
                 <div className="h-16 px-4 flex items-center gap-3 border-b border-[#E2E8F0]">
@@ -1685,7 +1683,7 @@ export default function App() {
                                 <Icon className={`w-[18px] h-[18px] shrink-0 ${active ? 'text-[#059669]' : 'text-[#94A3B8]'}`} />
                                 <span className="truncate">{item.label}</span>
                                 {item.id === 'inventory' && (
-                                    <span className={`ml-auto text-[11px] font-bold tabular-nums px-1.5 py-0.5 rounded-md ${active ? 'bg-white text-[#059669]' : 'bg-[#F1F5F9] text-[#475569]'}`}>
+                                    <span className={`ms-auto text-[11px] font-bold tabular-nums px-1.5 py-0.5 rounded-md ${active ? 'bg-white text-[#059669]' : 'bg-[#F1F5F9] text-[#475569]'}`}>
                                         {stats.total}
                                     </span>
                                 )}
@@ -1744,7 +1742,7 @@ export default function App() {
 
                     <div className="flex items-center gap-2.5 shrink-0">
                         {activeView === 'scan' && (
-                            <div className="hidden xl:flex items-center gap-3 text-[11px] text-slate-500 mr-2">
+                            <div className="hidden xl:flex items-center gap-3 text-[11px] text-slate-500 me-2">
                                 <span className="flex items-center gap-1">
                                     <kbd className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[10px] font-bold text-slate-600">/</kbd>
                                     {t.shortcutSearch}
@@ -2054,7 +2052,7 @@ export default function App() {
 
             {toast && (
                 <div
-                    className={`fixed bottom-5 right-5 z-50 text-xs font-semibold px-4 py-2.5 rounded-xl shadow-lg flex items-center gap-2 ${
+                    className={`fixed bottom-5 end-5 z-50 text-xs font-semibold px-4 py-2.5 rounded-xl shadow-lg flex items-center gap-2 ${
                         toast.type === 'error'
                             ? 'bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA]'
                             : 'bg-[#0F172A] text-white'

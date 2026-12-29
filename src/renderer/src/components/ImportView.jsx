@@ -104,7 +104,7 @@ export default function ImportView({
                         <Upload className="w-5 h-5" />
                     </div>
                     <span className="text-sm font-semibold text-[#0F172A]">{csvRawName || t.dropCsv}</span>
-                    <span className="text-xs text-[#475569] mt-1">Excel (.xlsx, .xls), CSV, TSV (UTF-8)</span>
+                    <span className="text-xs text-[#475569] mt-1">{t.importFileTypes}</span>
                     <input
                         type="file"
                         accept=".xlsx,.xls,.csv,.tsv,.txt"
@@ -140,12 +140,12 @@ export default function ImportView({
                                     </label>
                                 )}
                                 <span className="text-xs font-mono text-[#475569]">
-                                    {csvData.rows.length} rows · {csvData.delimiter ? `delimiter "${csvData.delimiter === '\t' ? 'TAB' : csvData.delimiter}"` : csvData.activeSheet || 'Excel'}
+                                    {t.importRowCount.replace('{count}', String(csvData.rows.length))} · {csvData.delimiter ? t.importDelimiter.replace('{delim}', csvData.delimiter === '\t' ? 'TAB' : csvData.delimiter) : csvData.activeSheet || 'Excel'}
                                 </span>
                             </div>
                         </div>
                         <div className="overflow-x-auto border border-[#E2E8F0] rounded-xl">
-                            <table className="w-full text-xs text-left">
+                            <table className="w-full text-xs text-start">
                                 <thead className="bg-slate-50 border-b border-[#E2E8F0]">
                                     <tr>
                                         {csvData.headers.map((h, i) => (
@@ -215,7 +215,7 @@ export default function ImportView({
                                             ...prev,
                                         ]);
                                         setSupplierProfileName('');
-                                        showToast('Supplier profile saved');
+                                        showToast(t.toastProfileSaved);
                                     }}
                                     className="h-8 px-3 rounded-lg bg-[#0F172A] text-white text-xs font-semibold hover:bg-slate-800"
                                 >
@@ -226,16 +226,16 @@ export default function ImportView({
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                             {[
-                                { key: 'code', label: 'Code / GTIN', req: true },
-                                { key: 'name', label: 'Product Name', req: true },
-                                { key: 'price', label: 'Provider Price', req: true },
+                                { key: 'code', label: t.codeGtin, req: true },
+                                { key: 'name', label: t.productName, req: true },
+                                { key: 'price', label: t.colProviderPrice, req: true },
                                 { key: 'purchasePrice', label: t.purchasePriceLabel, req: false },
                                 { key: 'dci', label: t.dciLabel, req: false },
-                                { key: 'brand', label: 'Brand / Form', req: false },
-                                { key: 'tags', label: 'Tags', req: false },
-                                { key: 'lot', label: 'Lot', req: false },
-                                { key: 'expiry', label: 'Expiry', req: false },
-                                { key: 'stock', label: 'Stock', req: false },
+                                { key: 'brand', label: t.brandForm, req: false },
+                                { key: 'tags', label: t.colTags, req: false },
+                                { key: 'lot', label: t.lot, req: false },
+                                { key: 'expiry', label: t.expiry, req: false },
+                                { key: 'stock', label: t.colStock, req: false },
                             ].map((f) => (
                                 <div key={f.key}>
                                     <label className="block text-xs font-semibold text-slate-600 mb-1">

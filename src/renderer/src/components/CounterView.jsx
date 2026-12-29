@@ -89,7 +89,7 @@ export default function CounterView({
             {/* Sleek Collapsible Simulate Scan Dock */}
             {simDockOpen && (
                 <div className="bg-white border border-[#E2E8F0] rounded-xl px-3.5 py-2.5 shadow-xs flex flex-wrap items-center gap-2">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-1">Test:</span>
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 me-1">{t.simDockTestLabel}</span>
                     <button
                         onClick={() => handleScan('(01)03400930000124(17)270930(10)AUG-26A(21)SN884210')}
                         className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-white hover:bg-[#ECFDF5] text-[#475569] hover:text-[#059669] border border-[#E2E8F0] hover:border-[#A7F3D0] transition-colors"
@@ -149,7 +149,7 @@ export default function CounterView({
                     }}
                     className="relative flex items-center"
                 >
-                    <Search className={`w-5 h-5 text-slate-400 absolute ${isRtl ? 'right-4' : 'left-4'} pointer-events-none`} />
+                    <Search className="w-5 h-5 text-slate-400 absolute start-4 pointer-events-none" />
                     <input
                         ref={searchInputRef}
                         type="text"
@@ -167,17 +167,13 @@ export default function CounterView({
                             setShowDropdown(true);
                         }}
                         placeholder={t.searchPlaceholder}
-                        className={`w-full h-13 bg-white border border-[#E2E8F0] rounded-2xl ${
-                            isRtl ? 'pr-12 pl-28' : 'pl-12 pr-28'
-                        } text-sm font-medium text-[#0F172A] placeholder:text-slate-400 shadow-xs focus:outline-none focus:ring-2 focus:ring-[#059669]/25 focus:border-[#059669] transition-all`}
+                        className="w-full h-13 bg-white border border-[#E2E8F0] rounded-2xl ps-12 pe-28 text-sm font-medium text-[#0F172A] placeholder:text-slate-400 shadow-xs focus:outline-none focus:ring-2 focus:ring-[#059669]/25 focus:border-[#059669] transition-all"
                     />
                     <button
                         type="submit"
-                        className={`absolute ${
-                            isRtl ? 'left-2' : 'right-2'
-                        } px-4 py-2 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-xs font-semibold shadow-xs transition-colors`}
+                        className="absolute end-2 px-4 py-2 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-xs font-semibold shadow-xs transition-colors"
                     >
-                        Scan
+                        {t.scanBtn}
                     </button>
                 </form>
 
@@ -189,12 +185,12 @@ export default function CounterView({
                                 key={m.id}
                                 type="button"
                                 onMouseDown={() => handleScan(m.code)}
-                                className="w-full px-4 py-3 flex items-center justify-between hover:bg-slate-50 text-left transition-colors"
+                                className="w-full px-4 py-3 flex items-center justify-between hover:bg-slate-50 text-start transition-colors"
                             >
-                                <div className="min-w-0 pr-3">
+                                <div className="min-w-0 pe-3">
                                     <div className="font-semibold text-sm text-[#0F172A] truncate">{m.name}</div>
                                     <div className="text-xs text-slate-500 font-mono mt-0.5 truncate">
-                                        {m.code} · {m.brand}
+                                        <span dir="ltr">{m.code}</span> · {m.brand}
                                     </div>
                                     {m.dci && (
                                         <div className="text-[11px] font-medium text-[#475569] truncate mt-0.5">
@@ -222,7 +218,7 @@ export default function CounterView({
                                     <span className="text-sm font-black tracking-wide">{t.expiredBannerTitle}</span>
                                     {activeScannedExpired && lastParsedScan?.lot && (
                                         <span className="px-2 py-0.5 rounded bg-[#B91C1C] font-mono text-[11px] font-bold">
-                                            {t.lot}: {lastParsedScan.lot}
+                                            {t.lot}: <span dir="ltr">{lastParsedScan.lot}</span>
                                         </span>
                                     )}
                                 </div>
@@ -238,14 +234,14 @@ export default function CounterView({
                     )}
                     <div className="grid grid-cols-1 lg:grid-cols-12">
                         {/* Left / Main Clinical Info (8 cols) */}
-                        <div className="lg:col-span-8 p-6 lg:p-7 space-y-6 lg:border-r border-[#E2E8F0]">
+                        <div className="lg:col-span-8 p-6 lg:p-7 space-y-6 lg:border-e border-[#E2E8F0]">
                             {/* Header Badges & Name */}
                             <div className="space-y-2.5">
                                 <div className="flex flex-wrap items-center gap-2">
                                     <span className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold border ${getFormatBadgeStyle(lastParsedScan?.format || activeProduct.format)}`}>
                                         {lastParsedScan?.format || activeProduct.format}
                                     </span>
-                                    <span className="px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+                                    <span dir="ltr" className="px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-slate-100 text-slate-600 border border-slate-200">
                                         {activeProduct.code}
                                     </span>
                                     {activeProduct.dci && (
@@ -300,7 +296,7 @@ export default function CounterView({
                                                 value={inlineTagInput}
                                                 onChange={(e) => setInlineTagInput(e.target.value)}
                                                 onBlur={() => setShowInlineTag(false)}
-                                                placeholder="Tag name..."
+                                                placeholder={t.tagNamePlaceholder}
                                                 className="px-2.5 py-0.5 text-xs border border-[#059669] rounded-full w-28 focus:outline-none"
                                             />
                                         </form>
@@ -323,19 +319,19 @@ export default function CounterView({
                                     </span>
                                     {lastParsedScan.lot && (
                                         <span className="font-mono text-slate-700">
-                                            <span className="text-slate-400 font-sans">{t.lot}:</span> <strong>{lastParsedScan.lot}</strong>
+                                            <span className="text-slate-400 font-sans">{t.lot}:</span> <strong dir="ltr">{lastParsedScan.lot}</strong>
                                         </span>
                                     )}
                                     {lastParsedScan.expiry && (
                                         <span className="inline-flex items-center gap-1.5 font-mono text-slate-700">
-                                            <span className="text-slate-400 font-sans">{t.expiry}:</span> <strong>{lastParsedScan.expiry}</strong>
+                                            <span className="text-slate-400 font-sans">{t.expiry}:</span> <strong dir="ltr">{lastParsedScan.expiry}</strong>
                                             {(() => {
                                                 const info = getExpiryStatus(lastParsedScan.expiry, settings.nearExpiryDays);
                                                 if (info.status === 'expired') {
                                                     return <span className="px-1.5 py-0.5 rounded bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] font-sans font-bold">{t.expired}</span>;
                                                 }
                                                 if (info.status === 'near') {
-                                                    return <span className="px-1.5 py-0.5 rounded bg-white text-[#DC2626] border border-[#DC2626] font-sans font-bold">{info.days}{t.daysLeft}</span>;
+                                                    return <span className="px-1.5 py-0.5 rounded bg-white text-[#DC2626] border border-[#DC2626] font-sans font-bold">{info.days} {t.daysLeft}</span>;
                                                 }
                                                 return <span className="px-1.5 py-0.5 rounded bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0] font-sans font-bold">{t.valid}</span>;
                                             })()}
@@ -343,7 +339,7 @@ export default function CounterView({
                                     )}
                                     {lastParsedScan.serial && (
                                         <span className="font-mono text-slate-600">
-                                            <span className="text-slate-400 font-sans">{t.serial}:</span> {lastParsedScan.serial}
+                                            <span className="text-slate-400 font-sans">{t.serial}:</span> <span dir="ltr">{lastParsedScan.serial}</span>
                                         </span>
                                     )}
                                     {canQuickAddScannedBatch && (
@@ -380,9 +376,9 @@ export default function CounterView({
                                             </span>
                                         ) : (
                                             <div className="inline-flex items-center border border-[#E2E8F0] rounded-lg bg-slate-50">
-                                                <button onClick={() => adjustProductStock(activeProduct.id, -1)} className="px-2 py-0.5 font-bold text-slate-600 hover:bg-slate-200/70 rounded-l-lg">−</button>
+                                                <button onClick={() => adjustProductStock(activeProduct.id, -1)} className="px-2 py-0.5 font-bold text-slate-600 hover:bg-slate-200/70 rounded-s-lg">−</button>
                                                 <span className={`px-2.5 py-0.5 font-bold tabular-nums border-x border-[#E2E8F0] ${activeAvailableStock === 0 ? 'bg-[#FEF2F2] text-[#DC2626]' : 'bg-white text-[#0F172A]'}`}>{activeAvailableStock}</span>
-                                                <button onClick={() => adjustProductStock(activeProduct.id, 1)} className="px-2 py-0.5 font-bold text-slate-600 hover:bg-slate-200/70 rounded-r-lg">+</button>
+                                                <button onClick={() => adjustProductStock(activeProduct.id, 1)} className="px-2 py-0.5 font-bold text-slate-600 hover:bg-slate-200/70 rounded-e-lg">+</button>
                                             </div>
                                         )}
                                     </div>
@@ -399,10 +395,10 @@ export default function CounterView({
                                             return (
                                                 <div key={b.id} className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-slate-50/80 border border-[#E2E8F0] text-xs">
                                                     <div className="flex items-center gap-3 min-w-0">
-                                                        <span className="font-mono font-bold text-[#0F172A] bg-white px-2 py-0.5 rounded border border-slate-200">
-                                                            {b.lot || 'NO-LOT'}
+                                                        <span dir="ltr" className="font-mono font-bold text-[#0F172A] bg-white px-2 py-0.5 rounded border border-slate-200">
+                                                            {b.lot || t.noLotLabel}
                                                         </span>
-                                                        <span className="font-mono text-slate-600">{b.expiry || '—'}</span>
+                                                        <span dir="ltr" className="font-mono text-slate-600">{b.expiry || '—'}</span>
                                                         {exp.status === 'expired' && (
                                                             <span className="px-2 py-0.5 rounded-full bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] font-bold text-[11px]">
                                                                 {t.expired}
@@ -420,9 +416,9 @@ export default function CounterView({
                                                         )}
                                                     </div>
                                                     <div className="inline-flex items-center border border-[#E2E8F0] rounded-lg bg-white shrink-0">
-                                                        <button onClick={() => adjustBatchQty(b.id, -1)} className="px-2 py-0.5 font-bold text-slate-600 hover:bg-slate-100 rounded-l-lg">−</button>
+                                                        <button onClick={() => adjustBatchQty(b.id, -1)} className="px-2 py-0.5 font-bold text-slate-600 hover:bg-slate-100 rounded-s-lg">−</button>
                                                         <span className="px-2.5 py-0.5 font-bold tabular-nums border-x border-[#E2E8F0]">{b.qty}</span>
-                                                        <button onClick={() => adjustBatchQty(b.id, 1)} className="px-2 py-0.5 font-bold text-slate-600 hover:bg-slate-100 rounded-r-lg">+</button>
+                                                        <button onClick={() => adjustBatchQty(b.id, 1)} className="px-2 py-0.5 font-bold text-slate-600 hover:bg-slate-100 rounded-e-lg">+</button>
                                                     </div>
                                                 </div>
                                             );
@@ -430,7 +426,7 @@ export default function CounterView({
                                     </div>
                                 ) : (
                                     <div className="text-xs text-slate-400 italic px-3.5 py-3 rounded-xl bg-slate-50/70 border border-dashed border-[#E2E8F0]">
-                                        No batch records stored yet.
+                                        {t.noBatchesStored}
                                     </div>
                                 )}
                             </div>
@@ -607,7 +603,7 @@ export default function CounterView({
                         </div>
                         <div className="bg-white border border-[#E2E8F0] rounded-2xl p-4 shadow-xs flex items-center justify-between">
                             <div>
-                                <div className="text-xs font-semibold text-slate-500">{t.expiringSoon}</div>
+                                <div className="text-xs font-semibold text-slate-500">{t.expiringSoon.replace('{days}', String(settings?.nearExpiryDays ?? 90))}</div>
                                 <div className="text-2xl font-extrabold tabular-nums text-[#DC2626] mt-1">{stats.expiringSoon + stats.expiredCount}</div>
                             </div>
                             <div className="w-10 h-10 rounded-xl bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] flex items-center justify-center">
@@ -638,12 +634,12 @@ export default function CounterView({
                             return isSale ? (
                                 <div
                                     key={h.id}
-                                    className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] text-left"
+                                    className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] text-start"
                                 >
-                                    <div className="min-w-0 pr-2">
+                                    <div className="min-w-0 pe-2">
                                         <div className="text-xs font-bold text-[#0F172A] truncate">{h.name}</div>
                                         <div className="text-[11px] text-[#059669] font-mono mt-0.5">
-                                            {h.format} · {h.timestamp}
+                                            {h.format} · <span dir="ltr">{h.timestamp}</span>
                                         </div>
                                     </div>
                                     <div className="text-xs font-extrabold tabular-nums text-[#059669] shrink-0">
@@ -654,12 +650,12 @@ export default function CounterView({
                                 <button
                                     key={h.id}
                                     onClick={() => onSelectHistoryItem(h.productId, parseScannedCode(h.code))}
-                                    className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#F8FAFC] hover:bg-[#ECFDF5] border border-[#E2E8F0] hover:border-[#A7F3D0] text-left transition-all"
+                                    className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#F8FAFC] hover:bg-[#ECFDF5] border border-[#E2E8F0] hover:border-[#A7F3D0] text-start transition-all"
                                 >
-                                    <div className="min-w-0 pr-2">
+                                    <div className="min-w-0 pe-2">
                                         <div className="text-xs font-bold text-[#0F172A] truncate">{h.name}</div>
                                         <div className="text-[11px] text-[#475569] font-mono mt-0.5">
-                                            {h.format} · {h.timestamp}
+                                            {h.format} · <span dir="ltr">{h.timestamp}</span>
                                         </div>
                                     </div>
                                     <div className="text-xs font-extrabold tabular-nums text-[#059669] shrink-0">
@@ -682,7 +678,7 @@ export default function CounterView({
                             <span className="text-[11px] font-bold uppercase tracking-wider text-[#475569]">
                                 {t.todaySalesTitle}
                             </span>
-                            <span className="px-2 py-0.5 rounded-md bg-[#F1F5F9] border border-[#E2E8F0] font-mono text-[10px] font-semibold text-[#475569]">
+                            <span dir="ltr" className="px-2 py-0.5 rounded-md bg-[#F1F5F9] border border-[#E2E8F0] font-mono text-[10px] font-semibold text-[#475569]">
                                 {todaySummary.date}
                             </span>
                         </div>
@@ -737,7 +733,7 @@ export default function CounterView({
                                             >
                                                 <div className="min-w-0">
                                                     <div className="flex items-center gap-2">
-                                                        <span className="font-mono font-bold text-[#0F172A] shrink-0">
+                                                        <span dir="ltr" className="font-mono font-bold text-[#0F172A] shrink-0">
                                                             {timeStr}
                                                         </span>
                                                         <span className="text-[#475569] truncate">{itemsText}</span>

@@ -39,7 +39,7 @@ export default function InventoryView({
                 {[
                     { label: t.totalProducts, val: stats.total, color: 'text-[#0F172A]' },
                     { label: t.customPriced, val: stats.customPriced, color: 'text-[#059669]' },
-                    { label: t.expiringSoon, val: stats.expiringSoon + stats.expiredCount, color: 'text-[#DC2626]' },
+                    { label: t.expiringSoon.replace('{days}', String(settings?.nearExpiryDays ?? 90)), val: stats.expiringSoon + stats.expiredCount, color: 'text-[#DC2626]' },
                     { label: t.lowStockKpi, val: stats.lowStock, color: 'text-[#DC2626]' },
                 ].map((kpi, i) => (
                     <div key={i} className="bg-white border border-[#E2E8F0] rounded-2xl p-4 shadow-xs">
@@ -52,15 +52,13 @@ export default function InventoryView({
             {/* Filter & Search Bar */}
             <div className="bg-white border border-[#E2E8F0] rounded-2xl p-3.5 shadow-xs flex flex-col lg:flex-row gap-3 lg:items-center justify-between">
                 <div className="relative flex-1 max-w-md">
-                    <Search className={`w-4 h-4 text-slate-400 absolute top-3 ${isRtl ? 'right-3.5' : 'left-3.5'}`} />
+                    <Search className="w-4 h-4 text-slate-400 absolute top-3 start-3.5 pointer-events-none" />
                     <input
                         type="text"
                         value={invSearch}
                         onChange={(e) => setInvSearch(e.target.value)}
                         placeholder={t.searchPlaceholder}
-                        className={`w-full h-10 bg-slate-50 border border-[#E2E8F0] rounded-xl ${
-                            isRtl ? 'pr-10 pl-3' : 'pl-10 pr-3'
-                        } text-sm focus:outline-none focus:ring-2 focus:ring-[#059669]/25 focus:border-[#059669]`}
+                        className="w-full h-10 bg-slate-50 border border-[#E2E8F0] rounded-xl ps-10 pe-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#059669]/25 focus:border-[#059669]"
                     />
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -71,7 +69,7 @@ export default function InventoryView({
                     >
                         <option value="all">{t.all}</option>
                         <option value="custom">{t.customPriceFilter}</option>
-                        <option value="near">{t.nearExpiryFilter}</option>
+                        <option value="near">{t.nearExpiryFilter.replace('{days}', String(settings?.nearExpiryDays ?? 90))}</option>
                         <option value="expired">{t.expiredFilter}</option>
                         <option value="low">{t.lowStockFilter}</option>
                     </select>
@@ -114,17 +112,17 @@ export default function InventoryView({
             {/* Spacious Data Table */}
             <div className="bg-white border border-[#E2E8F0] rounded-2xl shadow-xs overflow-hidden">
                 <div className="overflow-x-auto">
-                    <table className="w-full text-sm text-left">
+                    <table className="w-full text-sm text-start">
                         <thead className="bg-slate-50/80 border-b border-[#E2E8F0] text-[11px] font-bold uppercase tracking-wider text-slate-500">
                             <tr>
                                 <th className="px-5 py-3.5">{t.colProduct}</th>
                                 <th className="px-4 py-3.5">{t.colCode}</th>
                                 <th className="px-4 py-3.5">{t.colTags}</th>
-                                <th className="px-4 py-3.5 text-right">{t.colProviderPrice}</th>
-                                <th className="px-4 py-3.5 text-right">{t.colFinalPrice}</th>
+                                <th className="px-4 py-3.5 text-end">{t.colProviderPrice}</th>
+                                <th className="px-4 py-3.5 text-end">{t.colFinalPrice}</th>
                                 <th className="px-4 py-3.5 text-center">{t.colStock}</th>
                                 <th className="px-4 py-3.5">{t.colExpiry}</th>
-                                <th className="px-5 py-3.5 text-right">{t.colActions}</th>
+                                <th className="px-5 py-3.5 text-end">{t.colActions}</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
@@ -158,9 +156,9 @@ export default function InventoryView({
                                                                 key={b.id}
                                                                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-mono border ${pillStyle}`}
                                                             >
-                                                                {b.lot && <span className="font-bold">{b.lot}</span>}
+                                                                {b.lot && <span dir="ltr" className="font-bold">{b.lot}</span>}
                                                                 {b.lot && b.expiry && <span>·</span>}
-                                                                {b.expiry && <span>{t.expPrefix} {b.expiry}</span>}
+                                                                {b.expiry && <span>{t.expPrefix} <span dir="ltr">{b.expiry}</span></span>}
                                                                 {(b.lot || b.expiry) && <span>·</span>}
                                                                 <span className="font-bold tabular-nums">{b.qty} {t.pcsUnit}</span>
                                                             </span>
@@ -170,7 +168,7 @@ export default function InventoryView({
                                             )}
                                         </td>
                                         <td className="px-4 py-3.5">
-                                            <div className="font-mono text-xs text-slate-700">{p.code}</div>
+                                            <div dir="ltr" className="font-mono text-xs text-slate-700 text-start">{p.code}</div>
                                             <span className={`inline-block mt-1 px-1.5 py-0.5 rounded text-[10px] font-bold border ${getFormatBadgeStyle(p.format)}`}>
                                                 {p.format}
                                             </span>
@@ -184,10 +182,10 @@ export default function InventoryView({
                                                 ))}
                                             </div>
                                         </td>
-                                        <td className="px-4 py-3.5 text-right tabular-nums text-slate-400 text-xs">
+                                        <td className="px-4 py-3.5 text-end tabular-nums text-slate-400 text-xs">
                                             {formatPrice(p.providerPrice, settings.currency)}
                                         </td>
-                                        <td className="px-4 py-3.5 text-right">
+                                        <td className="px-4 py-3.5 text-end">
                                             <div className="font-bold tabular-nums text-[#0F172A]">
                                                 {formatPrice(getFinalPrice(p), settings.currency)}
                                             </div>
@@ -208,21 +206,21 @@ export default function InventoryView({
                                         </td>
                                         <td className="px-4 py-3.5 text-xs font-mono">
                                             {earliest ? (
-                                                <div className="flex items-center gap-1.5">
-                                                    <span className="text-slate-700">{earliest}</span>
-                                                    {exp.status === 'expired' && <span className="px-1.5 py-0.5 rounded bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] font-sans font-bold text-[10px]">{t.expired}</span>}
-                                                    {exp.status === 'near' && <span className="px-1.5 py-0.5 rounded bg-white text-[#DC2626] border border-[#DC2626] font-sans font-bold text-[10px]">{exp.days}d</span>}
+                                                <div className="flex items-center gap-1.5 whitespace-nowrap">
+                                                    <span dir="ltr" className="text-slate-700">{earliest}</span>
+                                                    {exp.status === 'expired' && <span className="px-1.5 py-0.5 rounded bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] font-sans font-bold text-[10px] whitespace-nowrap">{t.expired}</span>}
+                                                    {exp.status === 'near' && <span className="px-1.5 py-0.5 rounded bg-white text-[#DC2626] border border-[#DC2626] font-sans font-bold text-[10px] whitespace-nowrap">{exp.days} {t.daysLeft}</span>}
                                                 </div>
                                             ) : (
                                                 <span className="text-slate-300">—</span>
                                             )}
                                         </td>
-                                        <td className="px-5 py-3.5 text-right">
+                                        <td className="px-5 py-3.5 text-end">
                                             <div className="inline-flex items-center gap-1">
                                                 <button
                                                     onClick={() => onOpenInCounter(p.id, parseScannedCode(p.code))}
                                                     className="p-1.5 rounded-lg text-slate-400 hover:bg-[#ECFDF5] hover:text-[#059669] transition-colors"
-                                                    title="Open in Scan Counter"
+                                                    title={t.openInCounterTitle}
                                                 >
                                                     <ScanBarcode className="w-4 h-4" />
                                                 </button>

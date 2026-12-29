@@ -63,9 +63,9 @@ export default function CounterBasket({
                                 role="switch"
                                 aria-checked={autoAddToBasket}
                                 onClick={() => setAutoAddToBasket((v) => !v)}
-                                className={`w-10 h-5 rounded-full transition-colors p-0.5 shrink-0 ${autoAddToBasket ? 'bg-[#059669]' : 'bg-[#94A3B8]'}`}
+                                className={`w-10 h-5 rounded-full transition-colors p-0.5 shrink-0 flex items-center ${autoAddToBasket ? 'bg-[#059669]' : 'bg-[#94A3B8]'}`}
                             >
-                                <div className={`w-4 h-4 rounded-full bg-white shadow transition-transform ${autoAddToBasket ? (isRtl ? '-translate-x-5' : 'translate-x-5') : 'translate-x-0'}`} />
+                                <div className={`w-4 h-4 rounded-full bg-white shadow transition-transform ${autoAddToBasket ? 'ltr:translate-x-5 rtl:-translate-x-5' : 'translate-x-0'}`} />
                             </button>
                         </div>
 
@@ -95,7 +95,7 @@ export default function CounterBasket({
                                                 <button
                                                     onClick={() => removeBasketItem(item.productId)}
                                                     className="p-1 rounded-md text-[#94A3B8] hover:bg-[#FEF2F2] hover:text-[#DC2626] transition-colors shrink-0"
-                                                    aria-label="Remove item"
+                                                    aria-label={t.removeItemLabel}
                                                 >
                                                     <X className="w-3.5 h-3.5" />
                                                 </button>

@@ -387,21 +387,27 @@ export default function SettingsView({
                         <div className="text-xs text-slate-500 mt-0.5">{t.azertyHint}</div>
                     </div>
                     <button
+                        type="button"
+                        role="switch"
+                        aria-checked={settings.azertyFix}
                         disabled={isOwnerLocked}
                         onClick={() => setSettings((s) => ({ ...s, azertyFix: !s.azertyFix }))}
-                        className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${settings.azertyFix ? 'bg-[#059669]' : 'bg-slate-300'}`}
+                        className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 flex items-center disabled:opacity-50 disabled:cursor-not-allowed ${settings.azertyFix ? 'bg-[#059669]' : 'bg-slate-300'}`}
                     >
-                        <div className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${settings.azertyFix ? 'translate-x-5' : 'translate-x-0'}`} />
+                        <div className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${settings.azertyFix ? 'ltr:translate-x-5 rtl:-translate-x-5' : 'translate-x-0'}`} />
                     </button>
                 </div>
 
                 <div className="flex items-center justify-between gap-4 p-4 rounded-xl bg-slate-50 border border-[#E2E8F0]">
                     <div className="text-sm font-bold text-[#0F172A]">{t.audioLabel}</div>
                     <button
+                        type="button"
+                        role="switch"
+                        aria-checked={settings.audioEnabled}
                         onClick={() => setSettings((s) => ({ ...s, audioEnabled: !s.audioEnabled }))}
-                        className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${settings.audioEnabled ? 'bg-[#059669]' : 'bg-slate-300'}`}
+                        className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 flex items-center ${settings.audioEnabled ? 'bg-[#059669]' : 'bg-slate-300'}`}
                     >
-                        <div className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${settings.audioEnabled ? 'translate-x-5' : 'translate-x-0'}`} />
+                        <div className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${settings.audioEnabled ? 'ltr:translate-x-5 rtl:-translate-x-5' : 'translate-x-0'}`} />
                     </button>
                 </div>
             </div>
@@ -412,7 +418,7 @@ export default function SettingsView({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="text-xs text-slate-600">
                             <span className="font-semibold text-[#0F172A]">{t.backupFolderLabel}</span>{' '}
-                            {backupDir && <span className="font-mono text-[11px] text-slate-500 break-all">{backupDir}</span>}
+                            {backupDir && <span dir="ltr" className="font-mono text-[11px] text-slate-500 break-all inline-block">{backupDir}</span>}
                         </div>
                         {backupDir && (
                             <button
@@ -474,7 +480,7 @@ export default function SettingsView({
                                         const data = JSON.parse(String(ev.target?.result || '{}'));
                                         await onRestoreJson(data);
                                     } catch {
-                                        showToast('Invalid JSON backup', 'error');
+                                        showToast(t.errInvalidJsonBackup, 'error');
                                     }
                                 };
                                 reader.readAsText(file);
