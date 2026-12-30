@@ -300,6 +300,11 @@ export const I18N = {
         toastCsvExported: 'Inventory CSV exported',
         errLoadReports: 'Could not load reports',
         errArchiveDb: 'Could not archive database',
+        deleteProfileBtn: 'Delete Profile',
+        deleteProfileConfirmTitle: 'Delete Supplier Profile',
+        deleteProfileConfirmMsg: 'Delete saved column mapping "{name}"?',
+        toastProfileDeleted: 'Supplier profile deleted',
+        errDeleteProfile: 'Failed to delete supplier profile',
     },
     fr: {
         appName: 'PharmaScan',
@@ -598,6 +603,11 @@ export const I18N = {
         toastCsvExported: 'Inventaire CSV exporté',
         errLoadReports: 'Impossible de charger les rapports',
         errArchiveDb: 'Impossible d\'archiver la base de données',
+        deleteProfileBtn: 'Supprimer le profil',
+        deleteProfileConfirmTitle: 'Supprimer le profil fournisseur',
+        deleteProfileConfirmMsg: 'Supprimer le profil de colonnes "{name}" ?',
+        toastProfileDeleted: 'Profil fournisseur supprimé',
+        errDeleteProfile: 'Échec de suppression du profil fournisseur',
     },
     ar: {
         appName: 'فارماسكان',
@@ -896,6 +906,11 @@ export const I18N = {
         toastCsvExported: 'تم تصدير المخزون CSV',
         errLoadReports: 'تعذر تحميل التقارير',
         errArchiveDb: 'تعذر أرشفة قاعدة البيانات',
+        deleteProfileBtn: 'حذف القالب',
+        deleteProfileConfirmTitle: 'حذف قالب المورد',
+        deleteProfileConfirmMsg: 'هل تريد حذف قالب الأعمدة المحفوظ "{name}"؟',
+        toastProfileDeleted: 'تم حذف قالب المورد',
+        errDeleteProfile: 'تعذر حذف قالب المورد',
     },
 };
 

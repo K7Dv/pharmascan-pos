@@ -160,6 +160,7 @@ export default function App() {
         stock: '',
     });
     const [supplierProfileName, setSupplierProfileName] = useState('');
+    const [selectedProfileId, setSelectedProfileId] = useState('');
     const [updateExistingNames, setUpdateExistingNames] = useState(false);
     const [addStockOnImport, setAddStockOnImport] = useState(false);
     const [dryRunSummary, setDryRunSummary] = useState(null);
@@ -172,7 +173,10 @@ export default function App() {
     const showToast = useCallback((msg, type = 'success') => {
         if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
         setToast({ msg, type });
-        toastTimerRef.current = setTimeout(() => setToast(null), 3000);
+        toastTimerRef.current = setTimeout(() => {
+            setToast(null);
+            toastTimerRef.current = null;
+        }, 3000);
     }, []);
 
     useEffect(() => {
@@ -1113,6 +1117,74 @@ export default function App() {
         });
     };
 
+    // Clear selected supplier profile if it no longer exists in providerMappings
+    useEffect(() => {
+        if (selectedProfileId && !providerMappings.some((m) => m.id === selectedProfileId)) {
+            setSelectedProfileId('');
+        }
+    }, [providerMappings, selectedProfileId]);
+
+    const handleJumpToInventoryFilter = useCallback((statusFilter = 'all') => {
+        setInvStatusFilter(statusFilter);
+        setInvSearch('');
+        setInvTagFilter('');
+        setActiveView('inventory');
+    }, []);
+
+    const handleDeleteProviderProfile = useCallback(
+        (profileId) => {
+            if (!profileId) return;
+            requireOwner(() => {
+                const profile = providerMappings.find((m) => m.id === profileId);
+                if (!profile) return;
+                setConfirmDialog({
+                    title: t.deleteProfileConfirmTitle,
+                    message: t.deleteProfileConfirmMsg.replace('{name}', profile.name),
+                    danger: true,
+                    onConfirm: async () => {
+                        setConfirmDialog(null);
+                        const nextMappings = providerMappings.filter((m) => m.id !== profileId);
+                        let saveError = null;
+                        await StorageAdapter.save('providerMappings', nextMappings, (err) => {
+                            saveError = err;
+                        });
+                        if (saveError) {
+                            const isLocked =
+                                saveError?.code === 'OWNER_LOCKED' ||
+                                /OWNER_LOCKED|Owner PIN required/i.test(String(saveError?.message || ''));
+                            if (isLocked) {
+                                let freshAuth = null;
+                                try {
+                                    freshAuth = await getPharmaApi().getOwnerAuthStatus();
+                                } catch {
+                                    // Fallback to opening modal even if status read fails
+                                }
+                                handleOwnerLockedResponse(freshAuth ? { ownerAuth: freshAuth } : undefined);
+                                return;
+                            }
+                            showToast(t.errDeleteProfile, 'error');
+                            return;
+                        }
+                        lastSavedRef.current.providerMappings = nextMappings;
+                        setProviderMappings(nextMappings);
+                        setSelectedProfileId((prev) => (prev === profileId ? '' : prev));
+                        showToast(t.toastProfileDeleted, 'info');
+                    },
+                });
+            });
+        },
+        [
+            providerMappings,
+            requireOwner,
+            handleOwnerLockedResponse,
+            showToast,
+            t.deleteProfileConfirmTitle,
+            t.deleteProfileConfirmMsg,
+            t.errDeleteProfile,
+            t.toastProfileDeleted,
+        ]
+    );
+
     // Filtered Inventory
     const filteredInventory = useMemo(() => {
         const q = invSearch.trim().toLowerCase();
@@ -1869,6 +1941,7 @@ export default function App() {
                                         setActiveProductId(alt.id);
                                         setLastParsedScan(null);
                                     }}
+                                    onJumpToInventoryFilter={handleJumpToInventoryFilter}
                                 />
                             </div>
                             <CounterBasket
@@ -1955,6 +2028,9 @@ export default function App() {
                             setProviderMappings={setProviderMappings}
                             supplierProfileName={supplierProfileName}
                             setSupplierProfileName={setSupplierProfileName}
+                            selectedProfileId={selectedProfileId}
+                            setSelectedProfileId={setSelectedProfileId}
+                            onDeleteProfile={handleDeleteProviderProfile}
                             updateExistingNames={updateExistingNames}
                             setUpdateExistingNames={setUpdateExistingNames}
                             addStockOnImport={addStockOnImport}

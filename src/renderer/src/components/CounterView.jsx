@@ -69,6 +69,7 @@ export default function CounterView({
     onToggleDailyLog,
     inStockGenerics = [],
     onSelectGeneric,
+    onJumpToInventoryFilter,
 }) {
     const visibleHistory = scanHistory.slice(0, 6);
     const scanMatchesActive = doesScanMatchProduct(lastParsedScan, activeProduct);
@@ -582,34 +583,59 @@ export default function CounterView({
             ) : (
                 /* Elegant Counter-Ready Empty State + KPI Strip */
                 <div className="space-y-5">
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                        <div className="bg-white border border-[#E2E8F0] rounded-2xl p-4 shadow-xs flex items-center justify-between">
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+                        <button
+                            type="button"
+                            onClick={() => onJumpToInventoryFilter?.('all')}
+                            className="bg-white border border-[#E2E8F0] hover:border-[#059669] rounded-2xl p-4 shadow-xs flex items-center justify-between gap-2 text-start cursor-pointer transition-colors"
+                        >
                             <div>
                                 <div className="text-xs font-semibold text-slate-500">{t.totalProducts}</div>
                                 <div className="text-2xl font-extrabold tabular-nums text-[#0F172A] mt-1">{stats.total}</div>
                             </div>
-                            <div className="w-10 h-10 rounded-xl bg-[#ECFDF5] text-[#059669] flex items-center justify-center">
+                            <div className="w-10 h-10 rounded-xl bg-[#ECFDF5] text-[#059669] flex items-center justify-center shrink-0">
                                 <Package className="w-5 h-5" />
                             </div>
-                        </div>
-                        <div className="bg-white border border-[#E2E8F0] rounded-2xl p-4 shadow-xs flex items-center justify-between">
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => onJumpToInventoryFilter?.('near')}
+                            className="bg-white border border-[#E2E8F0] hover:border-[#059669] rounded-2xl p-4 shadow-xs flex items-center justify-between gap-2 text-start cursor-pointer transition-colors"
+                        >
+                            <div>
+                                <div className="text-xs font-semibold text-slate-500">{t.expiringSoon.replace('{days}', String(settings?.nearExpiryDays ?? 90))}</div>
+                                <div className="text-2xl font-extrabold tabular-nums text-[#DC2626] mt-1">{stats.expiringSoon}</div>
+                            </div>
+                            <div className="w-10 h-10 rounded-xl bg-white text-[#DC2626] border border-[#DC2626] flex items-center justify-center shrink-0">
+                                <Calendar className="w-5 h-5" />
+                            </div>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => onJumpToInventoryFilter?.('expired')}
+                            className="bg-white border border-[#E2E8F0] hover:border-[#DC2626] rounded-2xl p-4 shadow-xs flex items-center justify-between gap-2 text-start cursor-pointer transition-colors"
+                        >
+                            <div>
+                                <div className="text-xs font-semibold text-slate-500">{t.expired}</div>
+                                <div className="text-2xl font-extrabold tabular-nums text-[#DC2626] mt-1">{stats.expiredCount}</div>
+                            </div>
+                            <div className="w-10 h-10 rounded-xl bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] flex items-center justify-center shrink-0">
+                                <AlertTriangle className="w-5 h-5" />
+                            </div>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => onJumpToInventoryFilter?.('low')}
+                            className="bg-white border border-[#E2E8F0] hover:border-[#DC2626] rounded-2xl p-4 shadow-xs flex items-center justify-between gap-2 text-start cursor-pointer transition-colors"
+                        >
                             <div>
                                 <div className="text-xs font-semibold text-slate-500">{t.lowStockKpi}</div>
                                 <div className="text-2xl font-extrabold tabular-nums text-[#DC2626] mt-1">{stats.lowStock}</div>
                             </div>
-                            <div className="w-10 h-10 rounded-xl bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] flex items-center justify-center">
+                            <div className="w-10 h-10 rounded-xl bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] flex items-center justify-center shrink-0">
                                 <Box className="w-5 h-5" />
                             </div>
-                        </div>
-                        <div className="bg-white border border-[#E2E8F0] rounded-2xl p-4 shadow-xs flex items-center justify-between">
-                            <div>
-                                <div className="text-xs font-semibold text-slate-500">{t.expiringSoon.replace('{days}', String(settings?.nearExpiryDays ?? 90))}</div>
-                                <div className="text-2xl font-extrabold tabular-nums text-[#DC2626] mt-1">{stats.expiringSoon + stats.expiredCount}</div>
-                            </div>
-                            <div className="w-10 h-10 rounded-xl bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] flex items-center justify-center">
-                                <Calendar className="w-5 h-5" />
-                            </div>
-                        </div>
+                        </button>
                     </div>
 
                     <div className="bg-white border border-[#E2E8F0] rounded-2xl p-10 text-center shadow-xs">

@@ -34,19 +34,41 @@ export default function InventoryView({
 }) {
     return (
         <div className="space-y-5">
-            {/* KPI Strip */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+            {/* KPI Strip (1-to-1 Interactive Status Filters) */}
+            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">
                 {[
-                    { label: t.totalProducts, val: stats.total, color: 'text-[#0F172A]' },
-                    { label: t.customPriced, val: stats.customPriced, color: 'text-[#059669]' },
-                    { label: t.expiringSoon.replace('{days}', String(settings?.nearExpiryDays ?? 90)), val: stats.expiringSoon + stats.expiredCount, color: 'text-[#DC2626]' },
-                    { label: t.lowStockKpi, val: stats.lowStock, color: 'text-[#DC2626]' },
-                ].map((kpi, i) => (
-                    <div key={i} className="bg-white border border-[#E2E8F0] rounded-2xl p-4 shadow-xs">
-                        <div className="text-xs font-semibold text-slate-500">{kpi.label}</div>
-                        <div className={`text-2xl font-extrabold tabular-nums mt-1 ${kpi.color}`}>{kpi.val}</div>
-                    </div>
-                ))}
+                    { key: 'all', label: t.totalProducts, val: stats.total, color: 'text-[#0F172A]', activeTone: 'emerald' },
+                    { key: 'custom', label: t.customPriced, val: stats.customPriced, color: 'text-[#059669]', activeTone: 'emerald' },
+                    { key: 'near', label: t.expiringSoon.replace('{days}', String(settings?.nearExpiryDays ?? 90)), val: stats.expiringSoon, color: 'text-[#DC2626]', activeTone: 'emerald' },
+                    { key: 'expired', label: t.expired, val: stats.expiredCount, color: 'text-[#DC2626]', activeTone: 'crimson' },
+                    { key: 'low', label: t.lowStockKpi, val: stats.lowStock, color: 'text-[#DC2626]', activeTone: 'crimson' },
+                ].map((kpi) => {
+                    const isActive = invStatusFilter === kpi.key;
+                    const activeClasses =
+                        kpi.activeTone === 'crimson'
+                            ? 'border-[#DC2626] ring-1 ring-[#DC2626]'
+                            : 'border-[#059669] ring-1 ring-[#059669]';
+                    const hoverClasses =
+                        kpi.activeTone === 'crimson'
+                            ? 'hover:border-[#DC2626]'
+                            : 'hover:border-[#059669]';
+                    return (
+                        <button
+                            key={kpi.key}
+                            type="button"
+                            aria-pressed={isActive}
+                            onClick={() =>
+                                setInvStatusFilter(kpi.key === 'all' ? 'all' : isActive ? 'all' : kpi.key)
+                            }
+                            className={`bg-white border rounded-2xl p-4 shadow-xs text-start cursor-pointer transition-all ${
+                                isActive ? activeClasses : `border-[#E2E8F0] ${hoverClasses}`
+                            }`}
+                        >
+                            <div className="text-xs font-semibold text-slate-500">{kpi.label}</div>
+                            <div className={`text-2xl font-extrabold tabular-nums mt-1 ${kpi.color}`}>{kpi.val}</div>
+                        </button>
+                    );
+                })}
             </div>
 
             {/* Filter & Search Bar */}

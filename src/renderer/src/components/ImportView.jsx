@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowRight, CheckCircle2, Download, FileSpreadsheet, Lock, Unlock, Upload } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Download, FileSpreadsheet, Lock, Trash2, Unlock, Upload } from 'lucide-react';
 import { SAMPLE_WHOLESALER_CSV } from '../i18n.js';
 import { downloadFile } from '../utils/helpers.js';
 
@@ -15,6 +15,9 @@ export default function ImportView({
     setProviderMappings,
     supplierProfileName,
     setSupplierProfileName,
+    selectedProfileId = '',
+    setSelectedProfileId,
+    onDeleteProfile,
     updateExistingNames,
     setUpdateExistingNames,
     addStockOnImport,
@@ -172,33 +175,47 @@ export default function ImportView({
                             <h3 className="text-sm font-bold text-[#0F172A]">{t.mapColumns}</h3>
                             <div className="flex flex-wrap items-center gap-2">
                                 {providerMappings.length > 0 && (
-                                    <select
-                                        defaultValue=""
-                                        onChange={(e) => {
-                                            const found = providerMappings.find((m) => m.id === e.target.value);
-                                            if (found) {
-                                                setColMapping({
-                                                    code: '',
-                                                    name: '',
-                                                    price: '',
-                                                    purchasePrice: '',
-                                                    dci: '',
-                                                    brand: '',
-                                                    tags: '',
-                                                    lot: '',
-                                                    expiry: '',
-                                                    stock: '',
-                                                    ...(found.mapping || {}),
-                                                });
-                                            }
-                                        }}
-                                        className="h-8 px-2.5 rounded-lg border border-[#E2E8F0] text-xs bg-slate-50"
-                                    >
-                                        <option value="">{t.loadProfile}</option>
-                                        {providerMappings.map((m) => (
-                                            <option key={m.id} value={m.id}>{m.name}</option>
-                                        ))}
-                                    </select>
+                                    <div className="flex items-center gap-1.5">
+                                        <select
+                                            value={selectedProfileId}
+                                            onChange={(e) => {
+                                                const nextId = e.target.value;
+                                                setSelectedProfileId?.(nextId);
+                                                const found = providerMappings.find((m) => m.id === nextId);
+                                                if (found) {
+                                                    setColMapping({
+                                                        code: '',
+                                                        name: '',
+                                                        price: '',
+                                                        purchasePrice: '',
+                                                        dci: '',
+                                                        brand: '',
+                                                        tags: '',
+                                                        lot: '',
+                                                        expiry: '',
+                                                        stock: '',
+                                                        ...(found.mapping || {}),
+                                                    });
+                                                }
+                                            }}
+                                            className="h-8 px-2.5 rounded-lg border border-[#E2E8F0] text-xs bg-slate-50"
+                                        >
+                                            <option value="">{t.loadProfile}</option>
+                                            {providerMappings.map((m) => (
+                                                <option key={m.id} value={m.id}>{m.name}</option>
+                                            ))}
+                                        </select>
+                                        <button
+                                            type="button"
+                                            disabled={!selectedProfileId}
+                                            onClick={() => onDeleteProfile?.(selectedProfileId)}
+                                            title={t.deleteProfileBtn}
+                                            aria-label={t.deleteProfileBtn}
+                                            className="h-8 w-8 rounded-lg inline-flex items-center justify-center bg-white text-[#DC2626] border border-[#FECACA] hover:bg-[#FEF2F2] hover:border-[#DC2626] disabled:opacity-40 disabled:cursor-not-allowed transition-colors shrink-0"
+                                        >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                    </div>
                                 )}
                                 <input
                                     type="text"
