@@ -4,7 +4,6 @@ import { formatPrice, getSellableStock, isProductAllExpired } from '../utils/hel
 
 export default function CounterBasket({
     t,
-    isRtl,
     settings,
     products,
     batches,
@@ -65,7 +64,7 @@ export default function CounterBasket({
                                 onClick={() => setAutoAddToBasket((v) => !v)}
                                 className={`w-10 h-5 rounded-full transition-colors p-0.5 shrink-0 flex items-center ${autoAddToBasket ? 'bg-[#059669]' : 'bg-[#94A3B8]'}`}
                             >
-                                <div className={`w-4 h-4 rounded-full bg-white shadow transition-transform ${autoAddToBasket ? 'ltr:translate-x-5 rtl:-translate-x-5' : 'translate-x-0'}`} />
+                                <div className={`w-4 h-4 rounded-full bg-white shadow transition-transform ${autoAddToBasket ? 'translate-x-5' : 'translate-x-0'}`} />
                             </button>
                         </div>
 

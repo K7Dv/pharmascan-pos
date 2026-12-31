@@ -14,7 +14,6 @@ import {
 
 export default function InventoryView({
     t,
-    isRtl,
     settings,
     stats,
     batches,
@@ -178,9 +177,9 @@ export default function InventoryView({
                                                                 key={b.id}
                                                                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-mono border ${pillStyle}`}
                                                             >
-                                                                {b.lot && <span dir="ltr" className="font-bold">{b.lot}</span>}
+                                                                {b.lot && <span className="font-bold">{b.lot}</span>}
                                                                 {b.lot && b.expiry && <span>·</span>}
-                                                                {b.expiry && <span>{t.expPrefix} <span dir="ltr">{b.expiry}</span></span>}
+                                                                {b.expiry && <span>{t.expPrefix} <span>{b.expiry}</span></span>}
                                                                 {(b.lot || b.expiry) && <span>·</span>}
                                                                 <span className="font-bold tabular-nums">{b.qty} {t.pcsUnit}</span>
                                                             </span>
@@ -190,7 +189,7 @@ export default function InventoryView({
                                             )}
                                         </td>
                                         <td className="px-4 py-3.5">
-                                            <div dir="ltr" className="font-mono text-xs text-slate-700 text-start">{p.code}</div>
+                                            <div className="font-mono text-xs text-slate-700 text-start">{p.code}</div>
                                             <span className={`inline-block mt-1 px-1.5 py-0.5 rounded text-[10px] font-bold border ${getFormatBadgeStyle(p.format)}`}>
                                                 {p.format}
                                             </span>
@@ -229,7 +228,7 @@ export default function InventoryView({
                                         <td className="px-4 py-3.5 text-xs font-mono">
                                             {earliest ? (
                                                 <div className="flex items-center gap-1.5 whitespace-nowrap">
-                                                    <span dir="ltr" className="text-slate-700">{earliest}</span>
+                                                    <span className="text-slate-700">{earliest}</span>
                                                     {exp.status === 'expired' && <span className="px-1.5 py-0.5 rounded bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] font-sans font-bold text-[10px] whitespace-nowrap">{t.expired}</span>}
                                                     {exp.status === 'near' && <span className="px-1.5 py-0.5 rounded bg-white text-[#DC2626] border border-[#DC2626] font-sans font-bold text-[10px] whitespace-nowrap">{exp.days} {t.daysLeft}</span>}
                                                 </div>

@@ -418,7 +418,7 @@ export default function SettingsView({
                         onClick={() => setSettings((s) => ({ ...s, azertyFix: !s.azertyFix }))}
                         className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 flex items-center disabled:opacity-50 disabled:cursor-not-allowed ${settings.azertyFix ? 'bg-[#059669]' : 'bg-slate-300'}`}
                     >
-                        <div className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${settings.azertyFix ? 'ltr:translate-x-5 rtl:-translate-x-5' : 'translate-x-0'}`} />
+                        <div className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${settings.azertyFix ? 'translate-x-5' : 'translate-x-0'}`} />
                     </button>
                 </div>
 
@@ -431,7 +431,7 @@ export default function SettingsView({
                         onClick={() => setSettings((s) => ({ ...s, audioEnabled: !s.audioEnabled }))}
                         className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 flex items-center ${settings.audioEnabled ? 'bg-[#059669]' : 'bg-slate-300'}`}
                     >
-                        <div className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${settings.audioEnabled ? 'ltr:translate-x-5 rtl:-translate-x-5' : 'translate-x-0'}`} />
+                        <div className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${settings.audioEnabled ? 'translate-x-5' : 'translate-x-0'}`} />
                     </button>
                 </div>
             </div>
@@ -442,7 +442,7 @@ export default function SettingsView({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="text-xs text-slate-600">
                             <span className="font-semibold text-[#0F172A]">{t.backupFolderLabel}</span>{' '}
-                            {backupDir && <span dir="ltr" className="font-mono text-[11px] text-slate-500 break-all inline-block">{backupDir}</span>}
+                            {backupDir && <span className="font-mono text-[11px] text-slate-500 break-all inline-block">{backupDir}</span>}
                         </div>
                         {backupDir && (
                             <button

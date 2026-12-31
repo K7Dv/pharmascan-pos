@@ -22,7 +22,10 @@ export function getExpiryStatus(dateStr, thresholdDays = 90, nowDate = new Date(
 export function formatPrice(val, currency = 'DA') {
     const num = Number(val);
     if (Number.isNaN(num)) return `0 ${currency}`;
-    return `${num.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} ${currency}`;
+    const formatted = num
+        .toLocaleString('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: 2 })
+        .replace(/[\u00A0\u202F]/g, ' ');
+    return `${formatted} ${currency}`;
 }
 
 export function getFinalPrice(p) {
@@ -81,7 +84,7 @@ export function parseCsvRobust(text) {
     row.push(field.trim());
     if (row.some((c) => c !== '')) rows.push(row);
     if (rows.length === 0) return { headers: [], rows: [], delimiter };
-    return { headers: rows[0].map((h, i) => h || `Column ${i + 1}`), rows: rows.slice(1), delimiter };
+    return { headers: rows[0].map((h, i) => h || `Colonne ${i + 1}`), rows: rows.slice(1), delimiter };
 }
 
 export function getTagStyle() {
@@ -242,15 +245,15 @@ export function buildReportCsv(report, currency = 'DA') {
     const money = (v) => Number(v || 0).toFixed(2);
     const qty = (v) => Number(v || 0);
     const header = [
-        'Product',
+        'Produit',
         'Code',
-        'Status',
-        'QtyBought',
-        `AvgBuyPrice(${currency})`,
-        `TotalBought(${currency})`,
-        'QtySold',
-        `AvgSellPrice(${currency})`,
-        `TotalSold(${currency})`,
+        'Statut',
+        'Qté Achetée',
+        `Prix Achat Moy.(${currency})`,
+        `Total Achats(${currency})`,
+        'Qté Vendue',
+        `Prix Vente Moy.(${currency})`,
+        `Total Ventes(${currency})`,
         `Net(${currency})`,
     ];
     const lines = [header.map(esc).join(',')];
@@ -260,7 +263,7 @@ export function buildReportCsv(report, currency = 'DA') {
             [
                 esc(p.name),
                 esc(p.code),
-                esc(p.isDeleted ? 'Deleted' : 'Active'),
+                esc(p.isDeleted ? 'Supprimé' : 'Actif'),
                 qty(p.qtyBought),
                 money(p.avgBuyPrice),
                 money(p.totalBought),

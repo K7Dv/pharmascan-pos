@@ -17,7 +17,6 @@ import {
 
 export default function ReportsView({
     t,
-    isRtl,
     currency,
     isOwnerLocked = false,
     onRequestUnlock,
@@ -103,7 +102,7 @@ export default function ReportsView({
                 <div className="flex flex-wrap items-center gap-3 min-w-0">
                     <h2 className="text-base font-bold text-[#0F172A]">{t.reportsTitle}</h2>
                     {reportData?.startDate && reportData?.endDate && (
-                        <span dir="ltr" className="px-2.5 py-0.5 rounded-md bg-[#F1F5F9] border border-[#E2E8F0] font-mono text-[11px] font-semibold text-[#475569]">
+                        <span className="px-2.5 py-0.5 rounded-md bg-[#F1F5F9] border border-[#E2E8F0] font-mono text-[11px] font-semibold text-[#475569]">
                             {reportData.startDate} → {reportData.endDate}
                         </span>
                     )}
@@ -232,7 +231,7 @@ export default function ReportsView({
                                             )}
                                         </div>
                                         {p.code && (
-                                            <div dir="ltr" className="font-mono text-[11px] text-[#94A3B8] mt-0.5 text-start">{p.code}</div>
+                                            <div className="font-mono text-[11px] text-[#94A3B8] mt-0.5 text-start">{p.code}</div>
                                         )}
                                     </td>
                                     <td className="px-3 py-3 text-end tabular-nums text-[#0F172A]">{p.qtyBought}</td>
@@ -288,7 +287,7 @@ export default function ReportsView({
                         <tbody className="divide-y divide-[#E2E8F0]">
                             {monthly.map((m) => (
                                 <tr key={m.month} className="hover:bg-[#F8FAFC]">
-                                    <td dir="ltr" className="px-5 py-2.5 font-mono font-bold text-[#0F172A] text-start">{m.month}</td>
+                                    <td className="px-5 py-2.5 font-mono font-bold text-[#0F172A] text-start">{m.month}</td>
                                     <td className="px-4 py-2.5 text-end tabular-nums text-[#0F172A]">
                                         {formatPrice(m.purchasesTotal, currency)}
                                     </td>
@@ -338,7 +337,7 @@ export default function ReportsView({
                                     const net = Number(m.salesTotal || 0) - Number(m.purchasesTotal || 0);
                                     return (
                                         <tr key={m.month} className="hover:bg-[#F8FAFC]">
-                                            <td dir="ltr" className="px-5 py-2.5 font-mono font-bold text-[#475569] text-start">{m.month}</td>
+                                            <td className="px-5 py-2.5 font-mono font-bold text-[#475569] text-start">{m.month}</td>
                                             <td className="px-4 py-2.5 text-end tabular-nums text-[#0F172A]">
                                                 {formatPrice(m.purchasesTotal, currency)}
                                             </td>
@@ -408,7 +407,7 @@ export default function ReportsView({
                         <div className="text-[#475569] font-medium">{t.dbLastPruneLabel}</div>
                         <div className="text-xs font-bold font-mono text-[#0F172A] mt-1.5 truncate">
                             {dbStats?.lastPruneAt
-                                ? new Date(dbStats.lastPruneAt).toLocaleDateString()
+                                ? new Date(dbStats.lastPruneAt).toLocaleDateString('fr-FR')
                                 : t.dbNeverPruned}
                         </div>
                     </div>

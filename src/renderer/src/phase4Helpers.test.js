@@ -75,13 +75,13 @@ describe('buildReportCsv', () => {
 
     expect(csv.startsWith('\uFEFF')).toBe(true);
     expect(csv).toContain(
-      '"Product","Code","Status","QtyBought","AvgBuyPrice(DA)","TotalBought(DA)","QtySold","AvgSellPrice(DA)","TotalSold(DA)","Net(DA)"'
+      '"Produit","Code","Statut","Qté Achetée","Prix Achat Moy.(DA)","Total Achats(DA)","Qté Vendue","Prix Vente Moy.(DA)","Total Ventes(DA)","Net(DA)"'
     );
     expect(csv).toContain(
-      '"Amoxicillin, ""Special""\nBox","6130001","Active",10,120.50,1205.00,4,180.00,720.00,-485.00'
+      '"Amoxicillin, ""Special""\nBox","6130001","Actif",10,120.50,1205.00,4,180.00,720.00,-485.00'
     );
     expect(csv).toContain(
-      '"Old Med","999","Deleted",0,0.00,0.00,2,50.25,100.50,100.50'
+      '"Old Med","999","Supprimé",0,0.00,0.00,2,50.25,100.50,100.50'
     );
     expect(csv).toContain(
       '"TOTAL","","",10,,1205.00,6,,820.50,-384.50'

@@ -167,9 +167,7 @@ export default function App() {
     const [dryRunSummary, setDryRunSummary] = useState(null);
     const previewReqIdRef = useRef(0);
 
-    const lang = settings.language || 'en';
-    const t = I18N[lang] || I18N.en;
-    const isRtl = lang === 'ar';
+    const t = I18N.fr;
 
     const showToast = useCallback((msg, type = 'success') => {
         if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -426,9 +424,9 @@ export default function App() {
     }, [isHydrated, settings, handleSaveError, handleOwnerLockedResponse]);
 
     useEffect(() => {
-        document.documentElement.dir = isRtl ? 'rtl' : 'ltr';
-        document.documentElement.lang = lang;
-    }, [isRtl, lang]);
+        document.documentElement.dir = 'ltr';
+        document.documentElement.lang = 'fr';
+    }, []);
 
     const findProductByParsed = useCallback(
         (parsed) => {
@@ -663,7 +661,7 @@ export default function App() {
                     code: parsed.lookupCode,
                     format: parsed.format,
                     price: getFinalPrice(found),
-                    timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                    timestamp: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
                 };
                 getPharmaApi()
                     .recordScanHistory(entry)
@@ -1632,7 +1630,7 @@ export default function App() {
 
     const exportInventoryCsv = () => {
         requireOwner(() => {
-            const header = ['Code', 'Format', 'Name', 'Brand', 'Tags', 'ProviderPrice', 'CustomPrice', 'FinalPrice', 'Stock', 'Notes'];
+            const header = ['Code', 'Format', 'Produit', 'DCI', 'Marque', 'Tags', 'PrixFournisseur', 'PrixPerso', 'PrixVente', 'Stock', 'Notes'];
             const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
             const lines = [
                 header.join(','),
@@ -1641,6 +1639,7 @@ export default function App() {
                         esc(p.code),
                         esc(p.format),
                         esc(p.name),
+                        esc(p.dci),
                         esc(p.brand),
                         esc((p.tags || []).join('|')),
                         p.providerPrice,
@@ -1795,7 +1794,7 @@ export default function App() {
             {/* LEFT SIDEBAR */}
             <aside
                 className={`fixed lg:static inset-y-0 start-0 border-e z-40 w-[240px] bg-white border-[#E2E8F0] flex flex-col transition-transform duration-200 shrink-0 ${
-                    sidebarOpen ? 'translate-x-0' : 'ltr:-translate-x-full rtl:translate-x-full lg:translate-x-0'
+                    sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
                 }`}
             >
                 <div className="h-16 px-4 flex items-center gap-3 border-b border-[#E2E8F0]">
@@ -1856,20 +1855,6 @@ export default function App() {
                             <span className={`relative inline-flex rounded-full h-2.5 w-2.5 ${scannerActive ? 'bg-[#059669]' : 'bg-[#94A3B8]'}`} />
                         </span>
                         <span className="truncate">{scannerActive ? t.scannerConnected : t.scannerPaused}</span>
-                    </div>
-
-                    <div className="grid grid-cols-3 bg-slate-200/60 p-0.5 rounded-lg border border-[#E2E8F0]">
-                        {['en', 'fr', 'ar'].map((code) => (
-                            <button
-                                key={code}
-                                onClick={() => setSettings((s) => ({ ...s, language: code }))}
-                                className={`py-1 rounded-md text-[11px] font-bold uppercase tracking-wide transition-all ${
-                                    lang === code ? 'bg-white text-[#059669] shadow-xs' : 'text-slate-500 hover:text-slate-800'
-                                }`}
-                            >
-                                {code}
-                            </button>
-                        ))}
                     </div>
                 </div>
             </aside>
@@ -1971,7 +1956,6 @@ export default function App() {
                             <div className={`${basketOpen ? 'xl:col-span-8' : 'xl:col-span-12'} min-w-0`}>
                                 <CounterView
                                     t={t}
-                                    isRtl={isRtl}
                                     settings={settings}
                                     simDockOpen={simDockOpen}
                                     searchInputRef={searchInputRef}
@@ -2023,7 +2007,6 @@ export default function App() {
                             </div>
                             <CounterBasket
                                 t={t}
-                                isRtl={isRtl}
                                 settings={settings}
                                 products={products}
                                 batches={batches}
@@ -2053,7 +2036,6 @@ export default function App() {
                     {activeView === 'inventory' && (
                         <InventoryView
                             t={t}
-                            isRtl={isRtl}
                             settings={settings}
                             stats={stats}
                             batches={batches}
@@ -2127,7 +2109,6 @@ export default function App() {
                     {activeView === 'reports' && (
                         <ReportsView
                             t={t}
-                            isRtl={isRtl}
                             currency={settings.currency}
                             isOwnerLocked={isOwnerLocked}
                             onRequestUnlock={() => setPinModalOpen(true)}

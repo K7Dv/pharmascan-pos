@@ -406,9 +406,10 @@ describe('node:sqlite database controller', () => {
     expect(controller.listProducts().find((p) => p.id === 'p-fefo').stock).toBe(6);
     expect(controller.listProducts().find((p) => p.id === 'p-unbatched').stock).toBe(2);
 
-    // Sale logged in scan_history
+    // Sale logged in scan_history (format stays 'Sale' internally, label is French)
     const history = controller.listScanHistory();
     expect(history[0].format).toBe('Sale');
+    expect(history[0].name).toBe('Vente (6 articles)');
     expect(history[0].price).toBe(500.8);
 
     // Partial consumption of single surviving batch (qty 1? take 1 from b-late -> depleted & deleted -> batch_id = null)
@@ -1044,11 +1045,15 @@ describe('node:sqlite database controller', () => {
       expect(controller.setOwnerAutoLockMinutes(5).errorCode).toBe('OWNER_LOCKED');
 
       // Protected settings change rejected
-      const badSettings = controller.saveSettings({ ...controller.getSettings(), currency: '€', language: 'fr' });
+      const badSettings = controller.saveSettings({ ...controller.getSettings(), currency: '€', language: 'en' });
       expect(badSettings.ok).toBe(false);
       expect(badSettings.errorCode).toBe('OWNER_LOCKED');
       expect(controller.getSettings().currency).toBe('DA');
-      expect(controller.getSettings().language).toBe('en');
+      expect(controller.getSettings().language).toBe('fr');
+
+      const badLangOnly = controller.saveSettings({ ...controller.getSettings(), language: 'en' });
+      expect(badLangOnly.errorCode).toBe('OWNER_LOCKED');
+      expect(controller.getSettings().language).toBe('fr');
 
       const badThreshold = controller.saveSettings({ ...controller.getSettings(), nearExpiryDays: 30 });
       expect(badThreshold.errorCode).toBe('OWNER_LOCKED');
@@ -1065,10 +1070,9 @@ describe('node:sqlite database controller', () => {
         expect(err.code).toBe('OWNER_LOCKED');
       }
 
-      // Employee-safe operations STILL WORK while locked
+      // Employee-safe operations STILL WORK while locked (audioEnabled only)
       const safeSettings = controller.saveSettings({
         ...controller.getSettings(),
-        language: 'fr',
         audioEnabled: false,
       });
       expect(safeSettings.language).toBe('fr');

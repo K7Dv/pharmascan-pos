@@ -21,7 +21,7 @@ const RESERVED_KEYS = new Set([
   RESERVED_LAST_PRUNE_AT,
 ]);
 
-const EMPLOYEE_SAFE_SETTINGS = new Set(['language', 'audioEnabled']);
+const EMPLOYEE_SAFE_SETTINGS = new Set(['audioEnabled']);
 const DEFAULT_OWNER_AUTO_LOCK_MINUTES = 10;
 const MAX_PIN_ATTEMPTS = 5;
 const PIN_LOCKOUT_MS = 30_000;
@@ -1835,7 +1835,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
       }
 
       const totalUnits = normalizedItems.reduce((sum, it) => sum + it.qty, 0);
-      const label = `Sale (${totalUnits} ${totalUnits === 1 ? 'item' : 'items'})`;
+      const label = `Vente (${totalUnits} ${totalUnits === 1 ? 'article' : 'articles'})`;
       database
         .prepare(`
           INSERT INTO scan_history (id, product_id, name, code, format, price, timestamp, scanned_at)
