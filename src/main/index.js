@@ -131,11 +131,27 @@ function registerIpcHandlers() {
   ipcMain.handle('pharma:backup:dir', () => getBackupDir());
   ipcMain.handle('pharma:backup:list', () => listBackups(getBackupDir()));
   ipcMain.handle('pharma:backup:openDir', async () => {
+    if (!dbController.isOwnerUnlocked()) {
+      return {
+        ok: false,
+        errorCode: 'OWNER_LOCKED',
+        message: 'Owner PIN required',
+        ownerAuth: dbController.getOwnerAuthStatus(),
+      };
+    }
     const dir = getBackupDir();
     fs.mkdirSync(dir, { recursive: true });
     return await shell.openPath(dir);
   });
   ipcMain.handle('pharma:backup:now', async () => {
+    if (!dbController.isOwnerUnlocked()) {
+      return {
+        ok: false,
+        errorCode: 'OWNER_LOCKED',
+        message: 'Owner PIN required',
+        ownerAuth: dbController.getOwnerAuthStatus(),
+      };
+    }
     return await createBackup(dbController.getDb(), getBackupDir(), {
       prefix: 'pharmascan-manual',
       includeTime: true,

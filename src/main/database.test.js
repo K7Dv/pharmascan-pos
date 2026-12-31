@@ -836,7 +836,7 @@ describe('node:sqlite database controller', () => {
     expect(demo.state.isDemoData).toBe(true);
     expect(demo.state.products.length).toBeGreaterThan(0);
 
-    // Clear all empties products/batches/history while preserving settings & providerMappings
+    // Clear all empties products/batches/history/providerMappings while preserving settings
     const cleared = controller.clearAllData();
     expect(cleared.ok).toBe(true);
     expect(cleared.state.products).toHaveLength(0);
@@ -844,7 +844,7 @@ describe('node:sqlite database controller', () => {
     expect(cleared.state.scanHistory).toHaveLength(0);
     expect(cleared.state.settings.currency).toBe('€');
     expect(cleared.state.settings.language).toBe('fr');
-    expect(cleared.state.providerMappings).toHaveLength(1);
+    expect(cleared.state.providerMappings).toHaveLength(0);
     expect(cleared.state.isDemoData).toBe(false);
 
     // Seed an item so we can verify invalid restore does NOT mutate DB
@@ -1280,12 +1280,12 @@ describe('node:sqlite database controller', () => {
         { src: 'supplier_import', code: '6130003000222', qty: 2, cost: 250, total: 500 },
       ]);
 
-      // resetDemoData & clearAllData must NOT log fake purchases or erase stock_purchases
+      // resetDemoData must NOT log fake purchases or erase stock_purchases; clearAllData wipes stock_purchases
       const countBefore = getPurchases().length;
       controller.resetDemoData();
       expect(getPurchases()).toHaveLength(countBefore);
       controller.clearAllData();
-      expect(getPurchases()).toHaveLength(countBefore);
+      expect(getPurchases()).toHaveLength(0);
     });
 
     it('computes exact 3/6/12-month statistics without multi-item JOIN double-counting and enforces Owner PIN', () => {
@@ -1580,6 +1580,226 @@ describe('node:sqlite database controller', () => {
       expect(autoRes.deletedSales).toBe(1);
       expect(autoRes.stats.lastPruneAt).toBe(fixedNow.toISOString());
       expect(controller.getSettings()._last_prune_at).toBeUndefined();
+    });
+  });
+
+  describe('Phase 7A backend hardening, authoritative pricing, and non-expired FEFO', () => {
+    it('omits sales from getAllState() while listSales() returns full history', () => {
+      controller = createDatabaseController({ dbPath, isPackaged: true });
+      controller.open();
+
+      controller.saveProductAtomic(
+        { id: 'p-state', code: '6130007000001', name: 'State Med', providerPrice: 120, stock: 5 },
+        { logPurchase: false }
+      );
+      const sale = controller.completeSale({
+        items: [{ productId: 'p-state', qty: 2 }],
+      });
+      expect(sale.ok).toBe(true);
+      expect('sales' in controller.getAllState()).toBe(false);
+      expect(controller.listSales()).toHaveLength(1);
+      expect(controller.listSales()[0].total).toBe(240);
+      expect(controller.listSales()[0].items[0].code).toBe('6130007000001');
+      expect(controller.listSales()[0].items[0].name).toBe('State Med');
+    });
+
+    it('enforces authoritative DB selling price (custom_price ?? provider_price) and ignores tampered unitPrice', () => {
+      controller = createDatabaseController({ dbPath, isPackaged: true });
+      controller.open();
+
+      controller.saveProductAtomic(
+        { id: 'p-prov', code: '6130007000010', name: 'Provider Med', providerPrice: 250, customPrice: null, stock: 5 },
+        { logPurchase: false }
+      );
+      controller.saveProductAtomic(
+        { id: 'p-cust', code: '6130007000011', name: 'Custom Med', providerPrice: 250, customPrice: 310, stock: 5 },
+        { logPurchase: false }
+      );
+
+      const res = controller.completeSale({
+        items: [
+          { productId: 'p-prov', qty: 2, unitPrice: 0 },
+          { productId: 'p-cust', qty: 1, unitPrice: 1 },
+        ],
+        cashGiven: 1000,
+      });
+      expect(res.ok).toBe(true);
+      expect(res.sale.total).toBe(810); // 2 * 250 + 1 * 310
+      expect(res.sale.changeDue).toBe(190);
+      expect(res.sale.items[0].unitPrice).toBe(250);
+      expect(res.sale.items[0].lineTotal).toBe(500);
+      expect(res.sale.items[1].unitPrice).toBe(310);
+      expect(res.sale.items[1].lineTotal).toBe(310);
+
+      // Explicit negative unitPrice is still rejected
+      const negPrice = controller.completeSale({
+        items: [{ productId: 'p-prov', qty: 1, unitPrice: -5 }],
+      });
+      expect(negPrice.ok).toBe(false);
+      expect(negPrice.errorCode).toBe('INVALID_QTY');
+    });
+
+    it('deducts strictly from non-expired batches on mixed stock and leaves expired batches untouched', () => {
+      controller = createDatabaseController({ dbPath, isPackaged: true });
+      controller.open();
+      const fixedNow = new Date(2026, 11, 31, 12, 0, 0, 0);
+
+      controller.saveProductAtomic(
+        {
+          id: 'p-mix',
+          code: '6130007000020',
+          name: 'Mixed Expiry Med',
+          providerPrice: 100,
+          stock: 7,
+          batches: [
+            { id: 'b-exp', lot: 'EXP', expiry: '2026-12-30', qty: 2 },
+            { id: 'b-today', lot: 'TODAY', expiry: '2026-12-31', qty: 5 },
+          ],
+        },
+        { logPurchase: false }
+      );
+
+      // Selling 6 must fail with available: 5 (only non-expired units count as sellable)
+      const tooMany = controller.completeSale(
+        { items: [{ productId: 'p-mix', qty: 6 }] },
+        fixedNow
+      );
+      expect(tooMany.ok).toBe(false);
+      expect(tooMany.errorCode).toBe('INSUFFICIENT_STOCK');
+      expect(tooMany.details).toMatchObject({ available: 5, requested: 6 });
+
+      // Selling 3 deducts ONLY from the non-expired batch (expiring today is valid today)
+      const ok = controller.completeSale(
+        { items: [{ productId: 'p-mix', qty: 3 }] },
+        fixedNow
+      );
+      expect(ok.ok).toBe(true);
+      expect(controller.listBatches().find((b) => b.id === 'b-exp').qty).toBe(2);
+      expect(controller.listBatches().find((b) => b.id === 'b-today').qty).toBe(2);
+      expect(controller.listProducts().find((p) => p.id === 'p-mix').stock).toBe(4);
+    });
+
+    it('rejects sales with ALL_BATCHES_EXPIRED when every active batch is expired', () => {
+      controller = createDatabaseController({ dbPath, isPackaged: true });
+      controller.open();
+      const fixedNow = new Date(2026, 11, 31, 12, 0, 0, 0);
+
+      controller.saveProductAtomic(
+        {
+          id: 'p-all-exp',
+          code: '6130007000030',
+          name: 'Expired Only Med',
+          providerPrice: 100,
+          stock: 4,
+          batches: [
+            { id: 'b-e1', lot: 'E1', expiry: '2026-10-01', qty: 2 },
+            { id: 'b-e2', lot: 'E2', expiry: '2026-12-30', qty: 2 },
+          ],
+        },
+        { logPurchase: false }
+      );
+
+      const res = controller.completeSale(
+        { items: [{ productId: 'p-all-exp', qty: 1 }] },
+        fixedNow
+      );
+      expect(res.ok).toBe(false);
+      expect(res.errorCode).toBe('ALL_BATCHES_EXPIRED');
+      expect(controller.listProducts().find((p) => p.id === 'p-all-exp').stock).toBe(4);
+      expect(controller.listSales()).toHaveLength(0);
+    });
+
+    it('logs accurate stock_purchases delta when replacing an expired batch with a new batch', () => {
+      controller = createDatabaseController({ dbPath, isPackaged: true });
+      const db = controller.open();
+
+      controller.saveProductAtomic(
+        {
+          id: 'p-rep',
+          code: '6130007000040',
+          name: 'Replace Batch Med',
+          providerPrice: 200,
+          stock: 5,
+          batches: [{ id: 'b-old-exp', lot: 'OLD', expiry: '2026-01-01', qty: 5 }],
+        },
+        { logPurchase: false }
+      );
+
+      // Remove expired 5-unit batch and add fresh 5-unit batch in one edit -> logs +5 purchased
+      const edit = controller.saveProductAtomic({
+        id: 'p-rep',
+        code: '6130007000040',
+        name: 'Replace Batch Med',
+        providerPrice: 200,
+        stock: 5,
+        batches: [{ id: 'b-new-fresh', lot: 'NEW', expiry: '2028-01-01', qty: 5 }],
+      });
+      expect(edit.ok).toBe(true);
+      const purchases = db
+        .prepare('SELECT qty, unit_cost, line_total, source FROM stock_purchases WHERE product_id = ?')
+        .all('p-rep');
+      expect(purchases).toEqual([
+        { qty: 5, unit_cost: 200, line_total: 1000, source: 'edit_restock' },
+      ]);
+    });
+
+    it('rejects negative numeric and stringified prices in saveProductAtomic()', () => {
+      controller = createDatabaseController({ dbPath, isPackaged: true });
+      controller.open();
+
+      expect(
+        controller.saveProductAtomic({ code: 'NEG1', name: 'Bad', providerPrice: -10 }).errorCode
+      ).toBe('INVALID_PRODUCT');
+      expect(
+        controller.saveProductAtomic({ code: 'NEG2', name: 'Bad', providerPrice: '-5' }).errorCode
+      ).toBe('INVALID_PRODUCT');
+      expect(
+        controller.saveProductAtomic({ code: 'NEG3', name: 'Bad', providerPrice: 10, customPrice: '-1' }).errorCode
+      ).toBe('INVALID_PRODUCT');
+      expect(
+        controller.saveProductAtomic({ code: 'NEG4', name: 'Bad', providerPrice: 10, purchasePrice: -2 }).errorCode
+      ).toBe('INVALID_PRODUCT');
+    });
+
+    it('wipes sales, sale_items, stock_purchases, archive, and provider_mappings in clearAllData() while keeping Owner PIN', () => {
+      controller = createDatabaseController({ dbPath, isPackaged: true });
+      const db = controller.open();
+
+      controller.saveProviderMappings([{ id: 'pm-1', name: 'Alpha', mapping: { code: '0' } }]);
+      controller.saveProductAtomic({
+        id: 'p-wipe',
+        code: '6130007000050',
+        name: 'Wipe Med',
+        providerPrice: 150,
+        stock: 5,
+      });
+      controller.completeSale({ items: [{ productId: 'p-wipe', qty: 1 }] });
+      db.prepare(
+        'INSERT INTO monthly_stats_archive (month, sales_count, sales_units, sales_total, purchases_count, purchases_units, purchases_total, archived_at) VALUES (?, 1, 1, 100, 1, 1, 50, ?)'
+      ).run('2024-01', new Date().toISOString());
+
+      controller.setOwnerPin({ newPin: '4321' });
+      const cleared = controller.clearAllData();
+      expect(cleared.ok).toBe(true);
+
+      for (const tbl of [
+        'sales',
+        'sale_items',
+        'stock_purchases',
+        'monthly_stats_archive',
+        'batches',
+        'products',
+        'scan_history',
+        'provider_mappings',
+      ]) {
+        expect(db.prepare(`SELECT COUNT(*) AS cnt FROM ${tbl}`).get().cnt).toBe(0);
+      }
+
+      // Owner PIN remains intact and throwIfOwnerLocked includes OWNER_LOCKED marker
+      controller.lockOwnerSession();
+      expect(controller.getOwnerAuthStatus().hasPin).toBe(true);
+      expect(controller.getOwnerAuthStatus().unlocked).toBe(false);
+      expect(() => controller.saveProviderMappings([])).toThrow(/OWNER_LOCKED/);
     });
   });
 });
