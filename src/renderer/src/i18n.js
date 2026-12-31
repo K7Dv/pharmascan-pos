@@ -305,6 +305,8 @@ export const I18N = {
         deleteProfileConfirmMsg: 'Delete saved column mapping "{name}"?',
         toastProfileDeleted: 'Supplier profile deleted',
         errDeleteProfile: 'Failed to delete supplier profile',
+        purchasesCountLabel: 'Purchases',
+        errSaveProfile: 'Failed to save supplier profile',
     },
     fr: {
         appName: 'PharmaScan',
@@ -608,6 +610,8 @@ export const I18N = {
         deleteProfileConfirmMsg: 'Supprimer le profil de colonnes "{name}" ?',
         toastProfileDeleted: 'Profil fournisseur supprimé',
         errDeleteProfile: 'Échec de suppression du profil fournisseur',
+        purchasesCountLabel: 'Achats',
+        errSaveProfile: 'Échec de l\'enregistrement du profil fournisseur',
     },
     ar: {
         appName: 'فارماسكان',
@@ -911,6 +915,8 @@ export const I18N = {
         deleteProfileConfirmMsg: 'هل تريد حذف قالب الأعمدة المحفوظ "{name}"؟',
         toastProfileDeleted: 'تم حذف قالب المورد',
         errDeleteProfile: 'تعذر حذف قالب المورد',
+        purchasesCountLabel: 'مشتريات',
+        errSaveProfile: 'تعذر حفظ قالب المورد',
     },
 };
 

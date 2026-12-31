@@ -29,6 +29,16 @@ export function QuickAddModal({ parsed, currency, t, onClose, onSave }) {
     useEffect(() => {
         setTimeout(() => nameRef.current?.focus(), 60);
     }, []);
+    useEffect(() => {
+        const onKey = (e) => {
+            if (e.key === 'Escape' && !saving) {
+                e.preventDefault();
+                onClose();
+            }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [saving, onClose]);
 
     return (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-[2px] z-50 flex items-center justify-center p-4">
@@ -104,6 +114,10 @@ export function QuickAddModal({ parsed, currency, t, onClose, onSave }) {
                             <label className="block text-xs font-semibold text-slate-600 mb-1">{t.brandForm}</label>
                             <input type="text" value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} placeholder={t.brandPlaceholder} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm" />
                         </div>
+                        <div className="sm:col-span-2">
+                            <label className="block text-xs font-semibold text-slate-600 mb-1">{t.notes}</label>
+                            <textarea rows={2} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className="w-full p-2.5 rounded-xl border border-[#E2E8F0] text-sm" />
+                        </div>
                     </div>
 
                     <div className="border-t border-[#E2E8F0] pt-4 space-y-2">
@@ -159,6 +173,16 @@ export function AddBatchModal({ product, initialBatch = null, currency = 'DA', t
             }, 60);
         }
     }, [hasPrefill]);
+    useEffect(() => {
+        const onKey = (e) => {
+            if (e.key === 'Escape' && !saving) {
+                e.preventDefault();
+                onClose();
+            }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [saving, onClose]);
 
     return (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-[2px] z-50 flex items-center justify-center p-4">
@@ -228,12 +252,31 @@ export function EditProductModal({ product, batches, currency, t, onClose, onSav
         ? localBatches.reduce((sum, b) => sum + Math.max(0, Math.floor(Number(b.qty) || 0)), 0)
         : Math.max(0, Math.floor(Number(form.stock) || 0));
 
+    useEffect(() => {
+        const onKey = (e) => {
+            if (e.key === 'Escape' && !saving) {
+                e.preventDefault();
+                onClose();
+            }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [saving, onClose]);
+
     return (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-[2px] z-50 flex items-center justify-center p-4">
             <form
                 onSubmit={async (e) => {
                     e.preventDefault();
                     if (saving) return;
+                    const provNum = Number(form.providerPrice);
+                    if (form.providerPrice === '' || !Number.isFinite(provNum) || provNum < 0) return;
+                    const custTrim = form.customPriceInput.trim();
+                    const custNum = custTrim === '' ? null : Number(custTrim);
+                    if (custNum !== null && (!Number.isFinite(custNum) || custNum < 0)) return;
+                    const purchTrim = form.purchasePriceInput.trim();
+                    const purchNum = purchTrim === '' ? null : Number(purchTrim);
+                    if (purchNum !== null && (!Number.isFinite(purchNum) || purchNum < 0)) return;
                     setSaving(true);
                     try {
                         await onSave(
@@ -242,9 +285,9 @@ export function EditProductModal({ product, batches, currency, t, onClose, onSav
                                 name: form.name.trim(),
                                 dci: (form.dci || '').trim(),
                                 brand: form.brand.trim(),
-                                purchasePrice: form.purchasePriceInput.trim() === '' ? null : Number(form.purchasePriceInput),
-                                providerPrice: Number(form.providerPrice) || 0,
-                                customPrice: form.customPriceInput.trim() === '' ? null : Number(form.customPriceInput),
+                                purchasePrice: purchNum,
+                                providerPrice: provNum,
+                                customPrice: custNum,
                                 stock: computedTotalStock,
                                 tags: form.tagsText.split(',').map((s) => s.trim()).filter(Boolean),
                                 notes: form.notes.trim(),
@@ -291,7 +334,7 @@ export function EditProductModal({ product, batches, currency, t, onClose, onSav
                         </div>
                         <div>
                             <label className="block text-xs font-semibold text-slate-600 mb-1">{t.providerBase} ({currency})</label>
-                            <input type="number" step="0.01" value={form.providerPrice} onChange={(e) => setForm({ ...form, providerPrice: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm tabular-nums" />
+                            <input type="number" min="0" step="0.01" value={form.providerPrice} onChange={(e) => setForm({ ...form, providerPrice: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] text-sm tabular-nums" />
                         </div>
                         <div>
                             <label className="block text-xs font-semibold text-slate-600 mb-1">{t.purchasePriceLabel} ({currency})</label>
@@ -306,7 +349,7 @@ export function EditProductModal({ product, batches, currency, t, onClose, onSav
                                     </button>
                                 )}
                             </div>
-                            <input type="number" step="0.01" value={form.customPriceInput} onChange={(e) => setForm({ ...form, customPriceInput: e.target.value })} placeholder={t.defaultPriceHint.replace('{price}', String(form.providerPrice))} className="w-full h-10 px-3 rounded-xl border border-[#059669] text-sm font-bold tabular-nums bg-[#ECFDF5]" />
+                            <input type="number" min="0" step="0.01" value={form.customPriceInput} onChange={(e) => setForm({ ...form, customPriceInput: e.target.value })} placeholder={t.defaultPriceHint.replace('{price}', String(form.providerPrice))} className="w-full h-10 px-3 rounded-xl border border-[#059669] text-sm font-bold tabular-nums bg-[#ECFDF5]" />
                         </div>
                         <div className="sm:col-span-2">
                             <label className="block text-xs font-semibold text-slate-600 mb-1">{t.tagsComma}</label>
@@ -352,6 +395,18 @@ export function EditProductModal({ product, batches, currency, t, onClose, onSav
 }
 
 export function ConfirmDialog({ dialog, t, onCancel }) {
+    useEffect(() => {
+        if (!dialog) return;
+        const onKey = (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                onCancel();
+            }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [dialog, onCancel]);
+
     if (!dialog) return null;
     return (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-[2px] z-50 flex items-center justify-center p-4">

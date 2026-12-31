@@ -1141,6 +1141,48 @@ export default function App() {
         setActiveView('inventory');
     }, []);
 
+    const handleSaveProviderProfile = useCallback(
+        (name, mapping) => {
+            const cleanName = String(name || '').trim();
+            if (!cleanName) return;
+            requireOwner(async () => {
+                const newProfile = {
+                    id: `pm-${Date.now()}`,
+                    name: cleanName,
+                    mapping: { ...(mapping || {}) },
+                };
+                const nextMappings = [newProfile, ...providerMappings];
+                let saveError = null;
+                await StorageAdapter.save('providerMappings', nextMappings, (err) => {
+                    saveError = err;
+                });
+                if (saveError) {
+                    const isLocked =
+                        saveError?.code === 'OWNER_LOCKED' ||
+                        /OWNER_LOCKED|Owner PIN required/i.test(String(saveError?.message || ''));
+                    if (isLocked) {
+                        let freshAuth = null;
+                        try {
+                            freshAuth = await getPharmaApi().getOwnerAuthStatus();
+                        } catch {
+                            // Best effort
+                        }
+                        handleOwnerLockedResponse(freshAuth ? { ownerAuth: freshAuth } : undefined);
+                        return;
+                    }
+                    showToast(t.errSaveProfile, 'error');
+                    return;
+                }
+                lastSavedRef.current.providerMappings = nextMappings;
+                setProviderMappings(nextMappings);
+                setSelectedProfileId(newProfile.id);
+                setSupplierProfileName('');
+                showToast(t.toastProfileSaved);
+            });
+        },
+        [providerMappings, requireOwner, handleOwnerLockedResponse, showToast, t.errSaveProfile, t.toastProfileSaved]
+    );
+
     const handleDeleteProviderProfile = useCallback(
         (profileId) => {
             if (!profileId) return;
@@ -1411,6 +1453,20 @@ export default function App() {
     };
 
     // Backup, Restore, Reset Demo, Clear All
+    const handleOpenBackupDir = useCallback(() => {
+        requireOwner(async () => {
+            try {
+                const res = await getPharmaApi().openBackupDir();
+                if (res?.errorCode === 'OWNER_LOCKED') {
+                    handleOwnerLockedResponse(res);
+                }
+            } catch (err) {
+                console.error('Open backup dir failed:', err);
+                showToast(err?.message || t.errBackupFailed, 'error');
+            }
+        });
+    }, [requireOwner, handleOwnerLockedResponse, showToast, t.errBackupFailed]);
+
     const handleBackupNow = () => {
         requireOwner(async () => {
             if (backupBusy) return;
@@ -2052,6 +2108,7 @@ export default function App() {
                             selectedProfileId={selectedProfileId}
                             setSelectedProfileId={setSelectedProfileId}
                             onDeleteProfile={handleDeleteProviderProfile}
+                            onSaveProfile={handleSaveProviderProfile}
                             updateExistingNames={updateExistingNames}
                             setUpdateExistingNames={setUpdateExistingNames}
                             addStockOnImport={addStockOnImport}
@@ -2100,6 +2157,7 @@ export default function App() {
                             backupDir={backupDir}
                             backupBusy={backupBusy}
                             handleBackupNow={handleBackupNow}
+                            onOpenBackupDir={handleOpenBackupDir}
                             handleRestoreBackup={handleRestoreBackup}
                             exportFullBackup={exportFullBackup}
                             exportInventoryCsv={exportInventoryCsv}

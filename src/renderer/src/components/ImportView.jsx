@@ -18,6 +18,7 @@ export default function ImportView({
     selectedProfileId = '',
     setSelectedProfileId,
     onDeleteProfile,
+    onSaveProfile,
     updateExistingNames,
     setUpdateExistingNames,
     addStockOnImport,
@@ -225,15 +226,8 @@ export default function ImportView({
                                     className="h-8 px-2.5 rounded-lg border border-[#E2E8F0] text-xs w-48"
                                 />
                                 <button
-                                    onClick={() => {
-                                        if (!supplierProfileName.trim()) return;
-                                        setProviderMappings((prev) => [
-                                            { id: `pm-${Date.now()}`, name: supplierProfileName.trim(), mapping: colMapping },
-                                            ...prev,
-                                        ]);
-                                        setSupplierProfileName('');
-                                        showToast(t.toastProfileSaved);
-                                    }}
+                                    type="button"
+                                    onClick={() => onSaveProfile?.(supplierProfileName, colMapping)}
                                     className="h-8 px-3 rounded-lg bg-[#0F172A] text-white text-xs font-semibold hover:bg-slate-800"
                                 >
                                     {t.saveProfile}

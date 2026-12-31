@@ -170,7 +170,7 @@ export default function ReportsView({
                         {formatPrice(summary.totalPurchasesCost, currency)}
                     </div>
                     <div className="text-[11px] text-[#475569] tabular-nums mt-1">
-                        {summary.purchasesCount} · {summary.totalPurchasesUnits} {t.todayUnitsSold}
+                        {summary.purchasesCount} {t.purchasesCountLabel} · {summary.totalPurchasesUnits} {t.todayUnitsSold}
                     </div>
                 </div>
 

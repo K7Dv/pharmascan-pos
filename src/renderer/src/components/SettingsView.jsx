@@ -1,6 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Download, FileSpreadsheet, Lock, RotateCcw, ShieldCheck, Trash2, Unlock, Upload } from 'lucide-react';
-import { getPharmaApi } from '../services/storage.js';
 
 export default function SettingsView({
     t,
@@ -16,6 +15,7 @@ export default function SettingsView({
     backupDir,
     backupBusy,
     handleBackupNow,
+    onOpenBackupDir,
     handleRestoreBackup,
     exportFullBackup,
     exportInventoryCsv,
@@ -31,6 +31,23 @@ export default function SettingsView({
     const [pinMode, setPinMode] = useState('none'); // 'none' | 'change' | 'remove'
     const [pinError, setPinError] = useState('');
     const [pinBusy, setPinBusy] = useState(false);
+    const [nearExpiryDraft, setNearExpiryDraft] = useState(() => String(settings.nearExpiryDays ?? 90));
+
+    useEffect(() => {
+        setNearExpiryDraft(String(settings.nearExpiryDays ?? 90));
+    }, [settings.nearExpiryDays]);
+
+    const commitNearExpiryDraft = () => {
+        const trimmed = nearExpiryDraft.trim();
+        const num = Number(trimmed);
+        if (trimmed !== '' && Number.isFinite(num) && num >= 1) {
+            const clamped = Math.min(365, Math.max(1, Math.floor(num)));
+            setNearExpiryDraft(String(clamped));
+            setSettings((s) => ({ ...s, nearExpiryDays: clamped }));
+        } else {
+            setNearExpiryDraft(String(settings.nearExpiryDays ?? 90));
+        }
+    };
 
     const resolvePinError = (res) => {
         if (res?.errorCode === 'PIN_LOCKED_OUT') {
@@ -357,8 +374,15 @@ export default function SettingsView({
                             disabled={isOwnerLocked}
                             min={1}
                             max={365}
-                            value={settings.nearExpiryDays}
-                            onChange={(e) => setSettings((s) => ({ ...s, nearExpiryDays: Number(e.target.value) || 90 }))}
+                            value={nearExpiryDraft}
+                            onChange={(e) => setNearExpiryDraft(e.target.value)}
+                            onBlur={commitNearExpiryDraft}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    commitNearExpiryDraft();
+                                }
+                            }}
                             className="w-full h-10 px-3 rounded-xl border border-[#E2E8F0] bg-slate-50 text-sm font-semibold tabular-nums disabled:opacity-50 disabled:cursor-not-allowed"
                         />
                     </div>
@@ -422,9 +446,11 @@ export default function SettingsView({
                         </div>
                         {backupDir && (
                             <button
-                                onClick={() => getPharmaApi().openBackupDir()}
-                                className="text-[11px] font-bold text-[#059669] hover:underline"
+                                type="button"
+                                onClick={() => onOpenBackupDir?.()}
+                                className="text-[11px] font-bold text-[#059669] hover:underline inline-flex items-center gap-1"
                             >
+                                {isOwnerLocked && <Lock className="w-3 h-3 text-[#DC2626]" />}
                                 {t.openBackupFolder}
                             </button>
                         )}
@@ -435,7 +461,7 @@ export default function SettingsView({
                             onClick={handleBackupNow}
                             className="px-4 py-2 rounded-xl bg-[#059669] hover:bg-[#047857] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-2 shadow-xs transition-colors"
                         >
-                            <ShieldCheck className="w-4 h-4" /> {t.backupNow}
+                            {isOwnerLocked ? <Lock className="w-3.5 h-3.5" /> : <ShieldCheck className="w-4 h-4" />} {t.backupNow}
                         </button>
                         <button
                             disabled={backupBusy}
@@ -448,7 +474,7 @@ export default function SettingsView({
                 </div>
                 <div className="flex flex-wrap gap-3">
                     <button onClick={exportFullBackup} className="px-4 py-2.5 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-xs font-bold inline-flex items-center gap-2 shadow-xs">
-                        <Download className="w-4 h-4" /> {t.exportBackup}
+                        {isOwnerLocked ? <Lock className="w-3.5 h-3.5" /> : <Download className="w-4 h-4" />} {t.exportBackup}
                     </button>
                     <label
                         onClick={(e) => {
@@ -488,7 +514,7 @@ export default function SettingsView({
                         />
                     </label>
                     <button onClick={exportInventoryCsv} className="px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 border border-[#E2E8F0] text-slate-700 text-xs font-bold inline-flex items-center gap-2">
-                        <FileSpreadsheet className="w-4 h-4" /> {t.exportCsv}
+                        {isOwnerLocked ? <Lock className="w-3.5 h-3.5 text-[#DC2626]" /> : <FileSpreadsheet className="w-4 h-4" />} {t.exportCsv}
                     </button>
                 </div>
 
