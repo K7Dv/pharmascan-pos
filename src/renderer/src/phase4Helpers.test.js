@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { buildReportCsv, findInStockGenerics, formatBytes, getLocalDateStamp } from './utils/helpers.js';
+import {
+  buildReportCsv,
+  findInStockGenerics,
+  formatBytes,
+  getLocalDateStamp,
+  getSellableStock,
+  reconcileBasketWithState,
+} from './utils/helpers.js';
 
 describe('getLocalDateStamp', () => {
   it('formats single-digit month and day with leading zeros using local calendar time', () => {
@@ -109,5 +116,38 @@ describe('findInStockGenerics', () => {
     expect(findInStockGenerics({ id: 'p-blank', dci: '   ' }, allProducts, allBatches, NOW)).toEqual([]);
     expect(findInStockGenerics({ id: 'p-none' }, allProducts, allBatches, NOW)).toEqual([]);
     expect(findInStockGenerics(null, allProducts, allBatches, NOW)).toEqual([]);
+  });
+});
+
+describe('getSellableStock and reconcileBasketWithState (non-expired FEFO parity)', () => {
+  const NOW = new Date(2026, 11, 31, 12, 0, 0, 0);
+
+  it('excludes expired batches, counts today-expiring batches, and handles unbatched stock', () => {
+    const prodMix = { id: 'p-mix', name: 'Mix', stock: 7, providerPrice: 100 };
+    const prodAllExp = { id: 'p-exp', name: 'Exp', stock: 4, providerPrice: 100 };
+    const prodUnbatched = { id: 'p-unb', name: 'Unb', stock: 8, providerPrice: 100 };
+    const batches = [
+      { id: 'b-1', productId: 'p-mix', lot: 'OLD', expiry: '2026-12-30', qty: 2 },
+      { id: 'b-2', productId: 'p-mix', lot: 'TODAY', expiry: '2026-12-31', qty: 5 },
+      { id: 'b-3', productId: 'p-exp', lot: 'OLD2', expiry: '2026-10-01', qty: 4 },
+    ];
+
+    expect(getSellableStock(prodMix, batches, NOW)).toBe(5);
+    expect(getSellableStock(prodAllExp, batches, NOW)).toBe(0);
+    expect(getSellableStock(prodUnbatched, batches, NOW)).toBe(8);
+    expect(getSellableStock(null, batches, NOW)).toBe(0);
+  });
+
+  it('caps a basket item on mixed stock down to sellable non-expired quantity', () => {
+    const products = [{ id: 'p-mix', code: '6130001', name: 'Mix Med', providerPrice: 100, customPrice: null, stock: 7 }];
+    const batches = [
+      { id: 'b-old', productId: 'p-mix', lot: 'OLD', expiry: '2026-12-30', qty: 2 },
+      { id: 'b-ok', productId: 'p-mix', lot: 'OK', expiry: '2027-06-01', qty: 5 },
+    ];
+    const basket = [{ productId: 'p-mix', code: '6130001', name: 'Mix Med', unitPrice: 100, qty: 7 }];
+    const res = reconcileBasketWithState(basket, products, batches, NOW);
+    expect(res.changed).toBe(true);
+    expect(res.nextBasket[0].qty).toBe(5);
+    expect(res.adjustedNames).toEqual(['Mix Med']);
   });
 });

@@ -1,6 +1,6 @@
 import React from 'react';
 import { CheckCircle2, ChevronDown, ChevronUp, ShoppingBag, Trash2, X } from 'lucide-react';
-import { formatPrice, getAvailableStock, isProductAllExpired } from '../utils/helpers.js';
+import { formatPrice, getSellableStock, isProductAllExpired } from '../utils/helpers.js';
 
 export default function CounterBasket({
     t,
@@ -74,7 +74,7 @@ export default function CounterBasket({
                             <div className="space-y-2 max-h-64 overflow-y-auto pe-0.5">
                                 {basket.map((item) => {
                                     const liveProd = products.find((p) => p.id === item.productId);
-                                    const available = getAvailableStock(liveProd, batches);
+                                    const available = getSellableStock(liveProd, batches);
                                     const allExpired = isProductAllExpired(item.productId, batches);
                                     const atMax = item.qty >= available;
                                     const plusDisabled = atMax || allExpired;

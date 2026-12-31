@@ -37,6 +37,7 @@ export const StorageAdapter = {
             scanHistory: Array.isArray(data.scanHistory) ? data.scanHistory : [],
             settings: { ...DEFAULT_SETTINGS, ...(data.settings || {}) },
             isDemoData: Boolean(data.isDemoData),
+            ownerAuth: data.ownerAuth || null,
         };
     },
 };

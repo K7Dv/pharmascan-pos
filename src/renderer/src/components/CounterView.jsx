@@ -70,6 +70,7 @@ export default function CounterView({
     inStockGenerics = [],
     onSelectGeneric,
     onJumpToInventoryFilter,
+    findProductByParsed,
 }) {
     const visibleHistory = scanHistory.slice(0, 6);
     const scanMatchesActive = doesScanMatchProduct(lastParsedScan, activeProduct);
@@ -146,7 +147,18 @@ export default function CounterView({
                 <form
                     onSubmit={(e) => {
                         e.preventDefault();
-                        if (manualQuery.trim()) handleScan(manualQuery.trim());
+                        const q = manualQuery.trim();
+                        if (!q) return;
+                        const parsed = parseScannedCode(q);
+                        const isDirectScan =
+                            Boolean(findProductByParsed?.(parsed)) ||
+                            parsed.format === 'GS1 DataMatrix' ||
+                            Boolean(parsed.prefill);
+                        if (!isDirectScan && manualMatches.length > 0) {
+                            handleScan(manualMatches[0].code);
+                        } else {
+                            handleScan(q);
+                        }
                     }}
                     className="relative flex items-center"
                 >

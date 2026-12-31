@@ -32,6 +32,7 @@ import {
     getExpiryStatus,
     getFinalPrice,
     getLocalDateStamp,
+    getSellableStock,
     hasCustomOverride,
     isProductAllExpired,
     isScannedBoxExpired,
@@ -85,7 +86,7 @@ export default function App() {
 
     const [activeView, setActiveView] = useState('scan');
     const [sidebarOpen, setSidebarOpen] = useState(false);
-    const [simDockOpen, setSimDockOpen] = useState(true);
+    const [simDockOpen, setSimDockOpen] = useState(false);
 
     // Scan Counter state
     const [activeProductId, setActiveProductId] = useState(null);
@@ -256,18 +257,6 @@ export default function App() {
         };
     }, [hydrateFromDatabase]);
 
-    const handleSaveError = useCallback(
-        (err) => {
-            if (err?.code === 'OWNER_LOCKED' || String(err?.message || '').includes('OWNER_LOCKED')) {
-                showToast(t.ownerLockedToast, 'error');
-                setPinModalOpen(true);
-                return;
-            }
-            showToast(t.errSaveDb, 'error');
-        },
-        [showToast, t.ownerLockedToast, t.errSaveDb]
-    );
-
     const closePinModal = useCallback(() => {
         pendingOwnerActionRef.current = null;
         setPinModalOpen(false);
@@ -282,6 +271,26 @@ export default function App() {
             setPinModalOpen(true);
         },
         [showToast, t.ownerLockedToast]
+    );
+
+    const handleSaveError = useCallback(
+        async (err) => {
+            const isLocked =
+                err?.code === 'OWNER_LOCKED' ||
+                /OWNER_LOCKED|Owner PIN required/i.test(String(err?.message || ''));
+            if (isLocked) {
+                let freshAuth = null;
+                try {
+                    freshAuth = await getPharmaApi().getOwnerAuthStatus();
+                } catch {
+                    // Best effort
+                }
+                handleOwnerLockedResponse(freshAuth ? { ownerAuth: freshAuth } : undefined);
+                return;
+            }
+            showToast(t.errSaveDb, 'error');
+        },
+        [handleOwnerLockedResponse, showToast, t.errSaveDb]
     );
 
     const requireOwner = useCallback(
@@ -447,7 +456,7 @@ export default function App() {
                 showToast(t.expiredBlockedToast, 'error');
                 return false;
             }
-            const available = getAvailableStock(liveProduct, batches);
+            const available = getSellableStock(liveProduct, batches);
             if (available <= 0) {
                 playAudioTone('warn', settings.audioEnabled);
                 showToast(t.outOfStockCannotSell, 'error');
@@ -500,7 +509,7 @@ export default function App() {
                     return;
                 }
                 const liveProduct = products.find((p) => p.id === productId);
-                const available = getAvailableStock(liveProduct, batches);
+                const available = getSellableStock(liveProduct, batches);
                 const current = basket.find((it) => it.productId === productId);
                 const currentQty = current ? Number(current.qty || 0) : 0;
                 if (available <= 0) {
@@ -591,6 +600,7 @@ export default function App() {
                 const code = res?.errorCode;
                 let msg = res?.message || t.errCompleteSale;
                 if (code === 'OUT_OF_STOCK') msg = t.outOfStockCannotSell;
+                else if (code === 'ALL_BATCHES_EXPIRED') msg = t.expiredBlockedToast;
                 else if (code === 'INSUFFICIENT_STOCK') {
                     msg = t.errInsufficientStock.replace('{count}', String(res?.details?.available ?? 0));
                 } else if (code === 'INSUFFICIENT_CASH') msg = t.errInsufficientCash;
@@ -787,7 +797,7 @@ export default function App() {
             activeProduct
                 ? findInStockGenerics(activeProduct, products, batches)
                       .slice(0, 5)
-                      .map((p) => ({ product: p, available: getAvailableStock(p, batches) }))
+                      .map((p) => ({ product: p, available: getSellableStock(p, batches) }))
                 : [],
         [activeProduct, products, batches]
     );
@@ -1401,20 +1411,26 @@ export default function App() {
     };
 
     // Backup, Restore, Reset Demo, Clear All
-    const handleBackupNow = async () => {
-        if (backupBusy) return;
-        setBackupBusy(true);
-        try {
-            const res = await getPharmaApi().backupNow();
-            if (res?.fileName) {
-                showToast(t.toastBackupSaved.replace('{file}', res.fileName));
+    const handleBackupNow = () => {
+        requireOwner(async () => {
+            if (backupBusy) return;
+            setBackupBusy(true);
+            try {
+                const res = await getPharmaApi().backupNow();
+                if (res?.errorCode === 'OWNER_LOCKED') {
+                    handleOwnerLockedResponse(res);
+                    return;
+                }
+                if (res?.fileName) {
+                    showToast(t.toastBackupSaved.replace('{file}', res.fileName));
+                }
+            } catch (err) {
+                console.error('Backup failed:', err);
+                showToast(err?.message || t.errBackupFailed, 'error');
+            } finally {
+                setBackupBusy(false);
             }
-        } catch (err) {
-            console.error('Backup failed:', err);
-            showToast(err?.message || t.errBackupFailed, 'error');
-        } finally {
-            setBackupBusy(false);
-        }
+        });
     };
 
     const handleRestoreBackup = () => {
@@ -1548,40 +1564,44 @@ export default function App() {
     };
 
     const exportFullBackup = () => {
-        downloadFile(
-            JSON.stringify({ exportedAt: new Date().toISOString(), products, batches, providerMappings, settings }, null, 2),
-            `pharmascan-backup-${new Date().toISOString().slice(0, 10)}.json`,
-            'application/json'
-        );
-        showToast(t.toastJsonExported);
+        requireOwner(() => {
+            downloadFile(
+                JSON.stringify({ exportedAt: new Date().toISOString(), products, batches, providerMappings, settings }, null, 2),
+                `pharmascan-backup-${new Date().toISOString().slice(0, 10)}.json`,
+                'application/json'
+            );
+            showToast(t.toastJsonExported);
+        });
     };
 
     const exportInventoryCsv = () => {
-        const header = ['Code', 'Format', 'Name', 'Brand', 'Tags', 'ProviderPrice', 'CustomPrice', 'FinalPrice', 'Stock', 'Notes'];
-        const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-        const lines = [
-            header.join(','),
-            ...products.map((p) =>
-                [
-                    esc(p.code),
-                    esc(p.format),
-                    esc(p.name),
-                    esc(p.brand),
-                    esc((p.tags || []).join('|')),
-                    p.providerPrice,
-                    p.customPrice ?? '',
-                    getFinalPrice(p),
-                    p.stock,
-                    esc(p.notes),
-                ].join(',')
-            ),
-        ];
-        downloadFile(
-            '\uFEFF' + lines.join('\n'),
-            `pharmascan-inventory-${new Date().toISOString().slice(0, 10)}.csv`,
-            'text/csv;charset=utf-8;'
-        );
-        showToast(t.toastCsvExported);
+        requireOwner(() => {
+            const header = ['Code', 'Format', 'Name', 'Brand', 'Tags', 'ProviderPrice', 'CustomPrice', 'FinalPrice', 'Stock', 'Notes'];
+            const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+            const lines = [
+                header.join(','),
+                ...products.map((p) =>
+                    [
+                        esc(p.code),
+                        esc(p.format),
+                        esc(p.name),
+                        esc(p.brand),
+                        esc((p.tags || []).join('|')),
+                        p.providerPrice,
+                        p.customPrice ?? '',
+                        getFinalPrice(p),
+                        p.stock,
+                        esc(p.notes),
+                    ].join(',')
+                ),
+            ];
+            downloadFile(
+                '\uFEFF' + lines.join('\n'),
+                `pharmascan-inventory-${new Date().toISOString().slice(0, 10)}.csv`,
+                'text/csv;charset=utf-8;'
+            );
+            showToast(t.toastCsvExported);
+        });
     };
 
     // Privacy safeguard: clear cached financial reports whenever locked
@@ -1942,6 +1962,7 @@ export default function App() {
                                         setLastParsedScan(null);
                                     }}
                                     onJumpToInventoryFilter={handleJumpToInventoryFilter}
+                                    findProductByParsed={findProductByParsed}
                                 />
                             </div>
                             <CounterBasket

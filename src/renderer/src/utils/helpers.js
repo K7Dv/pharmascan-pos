@@ -115,6 +115,18 @@ export function getAvailableStock(product, allBatches) {
     return Math.max(0, Math.floor(Number(product.stock) || 0));
 }
 
+export function getSellableStock(product, allBatches, nowDate = new Date()) {
+    if (!product) return 0;
+    const active = getActiveProductBatches(product.id, allBatches);
+    if (active.length > 0) {
+        return active.reduce((sum, b) => {
+            if (getExpiryStatus(b.expiry, 90, nowDate).status === 'expired') return sum;
+            return sum + Number(b.qty || 0);
+        }, 0);
+    }
+    return Math.max(0, Math.floor(Number(product.stock) || 0));
+}
+
 export function doesScanMatchProduct(parsedScan, product) {
     if (!parsedScan || !product) return false;
     const scanCodes = [parsedScan.lookupCode, parsedScan.gtin, ...(parsedScan.altCodes || [])]
@@ -168,7 +180,7 @@ export function reconcileBasketWithState(basket, products, batches, nowDate = ne
             removedNames.push(item.name);
             continue;
         }
-        const available = getAvailableStock(liveProduct, batches);
+        const available = getSellableStock(liveProduct, batches, nowDate);
         const allExpired = isProductAllExpired(liveProduct.id, batches, nowDate);
         if (available <= 0 || allExpired) {
             changed = true;
@@ -285,7 +297,7 @@ export function findInStockGenerics(product, allProducts, allBatches, nowDate = 
         .filter((p) => {
             if (!p || p.id === product.id) return false;
             if (String(p.dci || '').trim().toLowerCase() !== targetDci) return false;
-            if (getAvailableStock(p, allBatches) <= 0) return false;
+            if (getSellableStock(p, allBatches, nowDate) <= 0) return false;
             if (isProductAllExpired(p.id, allBatches, nowDate)) return false;
             return true;
         })
