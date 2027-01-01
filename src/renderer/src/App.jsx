@@ -8,6 +8,7 @@ import {
     Lock,
     Menu,
     Package,
+    RefreshCw,
     ScanBarcode,
     Settings,
     Sparkles,
@@ -15,6 +16,8 @@ import {
     Upload,
     Volume2,
     VolumeX,
+    Wifi,
+    WifiOff,
 } from 'lucide-react';
 import { DEFAULT_SETTINGS, I18N } from './i18n.js';
 import {
@@ -128,10 +131,39 @@ export default function App() {
 
     // Counter Basket & Change Calculator state
     const [basket, setBasket] = useState([]);
-    const [autoAddToBasket, setAutoAddToBasket] = useState(true);
     const [basketOpen, setBasketOpen] = useState(true);
     const [cashGiven, setCashGiven] = useState('');
     const [saleBusy, setSaleBusy] = useState(false);
+
+    // LAN Host / Client state
+    const [lanConfig, setLanConfig] = useState(null);
+    const [lanStatus, setLanStatus] = useState(null);
+    const lastStateRevRef = useRef(0);
+    const syncTimerRef = useRef(null);
+    const syncInFlightRef = useRef(false);
+    const syncPendingReasonRef = useRef(null);
+    const isHydratedRef = useRef(false);
+    isHydratedRef.current = isHydrated;
+    const prevLanStateRef = useRef(null);
+    const mountedRef = useRef(true);
+
+    const autoAddToBasket = settings.autoAddToBasket !== false;
+    const setAutoAddToBasket = useCallback((valOrUpdater) => {
+        setSettings((s) => {
+            const prev = s.autoAddToBasket !== false;
+            const next =
+                typeof valOrUpdater === 'function' ? Boolean(valOrUpdater(prev)) : Boolean(valOrUpdater);
+            return prev === next ? s : { ...s, autoAddToBasket: next };
+        });
+    }, []);
+
+    const isClientMode = lanStatus?.lanMode === 'client' || lanConfig?.lanMode === 'client';
+    const isHostMode = lanStatus?.lanMode === 'host' || lanConfig?.lanMode === 'host';
+    const isLanUnauthorized = isClientMode && lanStatus?.state === 'unauthorized';
+    const isLanOffline = isClientMode && lanStatus?.state !== 'connected';
+    const showClientAlertBanner =
+        isClientMode && ['reconnecting', 'offline', 'unauthorized'].includes(lanStatus?.state);
+    const showHostErrorBanner = isHostMode && lanStatus?.state === 'host_error';
 
     // Today's Cash Summary state
     const [todaySummary, setTodaySummary] = useState(() => ({
@@ -169,6 +201,30 @@ export default function App() {
 
     const t = I18N.fr;
 
+    const formatApiErrorMessage = useCallback(
+        (err, fallback) => {
+            const code = String(err?.code || err?.errorCode || '').toUpperCase();
+            const rawMsg = String(err?.message || '');
+            if (code === 'LAN_UNAUTHORIZED' || /LAN_UNAUTHORIZED|Invalid pairing key/i.test(rawMsg)) {
+                return t.errLanUnauthorized;
+            }
+            if (code === 'LAN_TIMEOUT' || /LAN_TIMEOUT|timed out/i.test(rawMsg)) {
+                return t.errLanTimeout;
+            }
+            if (
+                code === 'LAN_OFFLINE' ||
+                /LAN_OFFLINE|ECONNREFUSED|EHOSTUNREACH|ENOTFOUND|LAN client is not connected/i.test(rawMsg)
+            ) {
+                return t.errLanOffline;
+            }
+            if (code === 'HOST_ONLY' || /HOST_ONLY/i.test(rawMsg)) {
+                return t.errHostOnly;
+            }
+            return rawMsg || fallback;
+        },
+        [t.errLanUnauthorized, t.errLanTimeout, t.errLanOffline, t.errHostOnly]
+    );
+
     const showToast = useCallback((msg, type = 'success') => {
         if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
         setToast({ msg, type });
@@ -179,13 +235,19 @@ export default function App() {
     }, []);
 
     useEffect(() => {
+        mountedRef.current = true;
         return () => {
+            mountedRef.current = false;
             if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+            if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
         };
     }, []);
 
     const applyDatabaseState = useCallback((data) => {
         if (!data) return;
+        if (typeof data.stateRev === 'number' && data.stateRev > lastStateRevRef.current) {
+            lastStateRevRef.current = data.stateRev;
+        }
         const nextSettings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
         const nextProducts = Array.isArray(data.products) ? data.products : [];
         const nextBatches = Array.isArray(data.batches) ? data.batches : [];
@@ -216,9 +278,90 @@ export default function App() {
         }
     }, []);
 
+    const refreshLanMetadata = useCallback(async () => {
+        try {
+            const api = getPharmaApi();
+            const [cfg, st] = await Promise.all([
+                api.getLanConfig ? api.getLanConfig() : Promise.resolve(null),
+                api.getLanStatus ? api.getLanStatus() : Promise.resolve(null),
+            ]);
+            if (!mountedRef.current) return;
+            if (cfg && typeof cfg === 'object') setLanConfig(cfg);
+            const nextStatus =
+                st && typeof st === 'object'
+                    ? st
+                    : cfg?.status && typeof cfg.status === 'object'
+                      ? cfg.status
+                      : null;
+            if (nextStatus) {
+                setLanStatus(nextStatus);
+                if (prevLanStateRef.current === null && typeof nextStatus.state === 'string') {
+                    prevLanStateRef.current = nextStatus.state;
+                }
+            }
+        } catch {
+            // Ignore when unavailable (e.g. unit tests)
+        }
+    }, []);
+
+    const runSilentSync = useCallback(
+        async (reason = 'sync') => {
+            if (syncInFlightRef.current) {
+                syncPendingReasonRef.current =
+                    syncPendingReasonRef.current === 'restore' || reason === 'restore'
+                        ? 'restore'
+                        : reason || syncPendingReasonRef.current || 'sync';
+                return;
+            }
+            syncInFlightRef.current = true;
+            try {
+                const data = await getPharmaApi().getAllState();
+                if (!mountedRef.current) return;
+                applyDatabaseState(data);
+                refreshTodaySummary();
+                if (reason === 'restore') {
+                    setActiveProductId(null);
+                    setLastParsedScan(null);
+                    setBasket([]);
+                    setCashGiven('');
+                }
+            } catch (err) {
+                console.error('Silent LAN sync failed:', err);
+            } finally {
+                syncInFlightRef.current = false;
+                const nextReason = syncPendingReasonRef.current;
+                syncPendingReasonRef.current = null;
+                if (mountedRef.current && nextReason) {
+                    runSilentSync(nextReason);
+                }
+            }
+        },
+        [applyDatabaseState, refreshTodaySummary]
+    );
+
+    const scheduleSilentSync = useCallback(
+        (reason = 'sync') => {
+            syncPendingReasonRef.current =
+                syncPendingReasonRef.current === 'restore' || reason === 'restore'
+                    ? 'restore'
+                    : reason || syncPendingReasonRef.current || 'sync';
+            if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+            syncTimerRef.current = setTimeout(() => {
+                syncTimerRef.current = null;
+                if (syncInFlightRef.current) return;
+                const nextReason = syncPendingReasonRef.current || 'sync';
+                syncPendingReasonRef.current = null;
+                runSilentSync(nextReason);
+            }, 150);
+        },
+        [runSilentSync]
+    );
+
     const hydrateFromDatabase = useCallback(
         async (isCancelled = () => false) => {
             setLoadError(null);
+            await refreshLanMetadata();
+            if (isCancelled()) return;
             try {
                 const data = await StorageAdapter.loadAll();
                 if (isCancelled()) return;
@@ -233,11 +376,59 @@ export default function App() {
                 }
             } catch (err) {
                 if (isCancelled()) return;
-                setLoadError(err?.message || t.errOpenDb);
+                setLoadError(formatApiErrorMessage(err, t.errOpenDb));
             }
         },
-        [applyDatabaseState, refreshTodaySummary, t.errOpenDb]
+        [applyDatabaseState, formatApiErrorMessage, refreshLanMetadata, refreshTodaySummary, t.errOpenDb]
     );
+
+    // Subscribe once to real-time LAN status & state change events from main process
+    useEffect(() => {
+        let api = null;
+        try {
+            api = getPharmaApi();
+        } catch {
+            return;
+        }
+        const unsubStatus = api.onLanStatusChanged?.((nextStatus) => {
+            if (!nextStatus || typeof nextStatus !== 'object') return;
+            const prevState = prevLanStateRef.current;
+            prevLanStateRef.current = nextStatus.state ?? null;
+            setLanStatus(nextStatus);
+            if (
+                nextStatus.lanMode === 'client' &&
+                prevState !== null &&
+                prevState !== 'connected' &&
+                nextStatus.state === 'connected'
+            ) {
+                if (!isHydratedRef.current) {
+                    hydrateFromDatabase();
+                } else {
+                    scheduleSilentSync('reconnect');
+                }
+            }
+        });
+        const unsubState = api.onLanStateChanged?.((ev) => {
+            if (
+                ev?.type === 'ready' ||
+                ev?.reason === 'restore' ||
+                typeof ev?.rev !== 'number' ||
+                ev.rev > lastStateRevRef.current
+            ) {
+                scheduleSilentSync(ev?.reason || ev?.type || 'sync');
+            }
+        });
+        return () => {
+            if (typeof unsubStatus === 'function') unsubStatus();
+            if (typeof unsubState === 'function') unsubState();
+        };
+    }, [hydrateFromDatabase, scheduleSilentSync]);
+
+    // Keep pairing key visibility in sync with Owner PIN lock/unlock state
+    useEffect(() => {
+        if (!isHydrated) return;
+        refreshLanMetadata();
+    }, [isHydrated, ownerAuth.unlocked, refreshLanMetadata]);
 
     // Refresh Today's Summary when returning to Scan Counter after midnight rollover
     useEffect(() => {
@@ -286,9 +477,9 @@ export default function App() {
                 handleOwnerLockedResponse(freshAuth ? { ownerAuth: freshAuth } : undefined);
                 return;
             }
-            showToast(t.errSaveDb, 'error');
+            showToast(formatApiErrorMessage(err, t.errSaveDb), 'error');
         },
-        [handleOwnerLockedResponse, showToast, t.errSaveDb]
+        [formatApiErrorMessage, handleOwnerLockedResponse, showToast, t.errSaveDb]
     );
 
     const requireOwner = useCallback(
@@ -618,7 +809,7 @@ export default function App() {
             setInputFocused(false);
         } catch (err) {
             console.error('Complete sale failed:', err);
-            showToast(err?.message || t.errCompleteSale, 'error');
+            showToast(formatApiErrorMessage(err, t.errCompleteSale), 'error');
         } finally {
             setSaleBusy(false);
         }
@@ -1457,13 +1648,17 @@ export default function App() {
                 const res = await getPharmaApi().openBackupDir();
                 if (res?.errorCode === 'OWNER_LOCKED') {
                     handleOwnerLockedResponse(res);
+                    return;
+                }
+                if (res?.errorCode === 'HOST_ONLY') {
+                    showToast(formatApiErrorMessage(res, t.errHostOnly), 'error');
                 }
             } catch (err) {
                 console.error('Open backup dir failed:', err);
-                showToast(err?.message || t.errBackupFailed, 'error');
+                showToast(formatApiErrorMessage(err, t.errBackupFailed), 'error');
             }
         });
-    }, [requireOwner, handleOwnerLockedResponse, showToast, t.errBackupFailed]);
+    }, [formatApiErrorMessage, requireOwner, handleOwnerLockedResponse, showToast, t.errBackupFailed, t.errHostOnly]);
 
     const handleBackupNow = () => {
         requireOwner(async () => {
@@ -1475,12 +1670,16 @@ export default function App() {
                     handleOwnerLockedResponse(res);
                     return;
                 }
+                if (res?.errorCode === 'HOST_ONLY') {
+                    showToast(formatApiErrorMessage(res, t.errHostOnly), 'error');
+                    return;
+                }
                 if (res?.fileName) {
                     showToast(t.toastBackupSaved.replace('{file}', res.fileName));
                 }
             } catch (err) {
                 console.error('Backup failed:', err);
-                showToast(err?.message || t.errBackupFailed, 'error');
+                showToast(formatApiErrorMessage(err, t.errBackupFailed), 'error');
             } finally {
                 setBackupBusy(false);
             }
@@ -1503,6 +1702,10 @@ export default function App() {
                             handleOwnerLockedResponse(res);
                             return;
                         }
+                        if (res?.errorCode === 'HOST_ONLY') {
+                            showToast(formatApiErrorMessage(res, t.errHostOnly), 'error');
+                            return;
+                        }
                         if (res?.ok && res.state) {
                             applyDatabaseState(res.state);
                             setBasket([]);
@@ -1514,7 +1717,7 @@ export default function App() {
                         }
                     } catch (err) {
                         console.error('Restore failed:', err);
-                        showToast(err?.message || t.errRestoreFailed, 'error');
+                        showToast(formatApiErrorMessage(err, t.errRestoreFailed), 'error');
                     } finally {
                         setBackupBusy(false);
                     }
@@ -1532,7 +1735,7 @@ export default function App() {
                     return;
                 }
                 if (!res?.ok) {
-                    showToast(res?.message || t.errInvalidJsonBackup, 'error');
+                    showToast(formatApiErrorMessage(res, t.errInvalidJsonBackup), 'error');
                     return;
                 }
                 if (res.state) applyDatabaseState(res.state);
@@ -1544,7 +1747,7 @@ export default function App() {
                 showToast(t.toastBackupRestored);
             } catch (err) {
                 console.error('JSON restore failed:', err);
-                showToast(err?.message || t.errInvalidJsonBackup, 'error');
+                showToast(formatApiErrorMessage(err, t.errInvalidJsonBackup), 'error');
             }
         });
     };
@@ -1564,7 +1767,7 @@ export default function App() {
                             return;
                         }
                         if (!res?.ok) {
-                            showToast(res?.message || t.errResetDemo, 'error');
+                            showToast(formatApiErrorMessage(res, t.errResetDemo), 'error');
                             return;
                         }
                         if (res.state) applyDatabaseState(res.state);
@@ -1576,7 +1779,7 @@ export default function App() {
                         showToast(t.toastDemoRestored);
                     } catch (err) {
                         console.error('Reset demo failed:', err);
-                        showToast(err?.message || t.errResetDemo, 'error');
+                        showToast(formatApiErrorMessage(err, t.errResetDemo), 'error');
                     }
                 },
             });
@@ -1598,7 +1801,7 @@ export default function App() {
                             return;
                         }
                         if (!res?.ok) {
-                            showToast(res?.message || t.errClearAll, 'error');
+                            showToast(formatApiErrorMessage(res, t.errClearAll), 'error');
                             return;
                         }
                         if (res.state) applyDatabaseState(res.state);
@@ -1610,7 +1813,7 @@ export default function App() {
                         showToast(t.toastAllDataCleared, 'info');
                     } catch (err) {
                         console.error('Clear all failed:', err);
-                        showToast(err?.message || t.errClearAll, 'error');
+                        showToast(formatApiErrorMessage(err, t.errClearAll), 'error');
                     }
                 },
             });
@@ -1728,14 +1931,14 @@ export default function App() {
                             return;
                         }
                         if (!res?.ok) {
-                            showToast(res?.message || t.errArchiveDb, 'error');
+                            showToast(formatApiErrorMessage(res, t.errArchiveDb), 'error');
                             return;
                         }
                         await loadReportsData(reportMonths);
                         showToast(t.archiveSuccessToast);
                     } catch (err) {
                         console.error('Archive & compact failed:', err);
-                        showToast(err?.message || t.errArchiveDb, 'error');
+                        showToast(formatApiErrorMessage(err, t.errArchiveDb), 'error');
                     } finally {
                         setPruneBusy(false);
                     }
@@ -1770,12 +1973,27 @@ export default function App() {
                         <>
                             <h2 className="text-base font-bold text-[#0F172A]">{t.dbErrorTitle}</h2>
                             <p className="text-xs text-[#475569] leading-relaxed">{loadError}</p>
-                            <button
-                                onClick={() => hydrateFromDatabase()}
-                                className="px-4 py-2 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-xs font-bold shadow-xs transition-colors"
-                            >
-                                {t.retryBtn}
-                            </button>
+                            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                                <button
+                                    onClick={() => hydrateFromDatabase()}
+                                    className="px-4 py-2 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-xs font-bold shadow-xs transition-colors"
+                                >
+                                    {t.retryBtn}
+                                </button>
+                                {isClientMode && (
+                                    <button
+                                        onClick={() => {
+                                            lastSavedRef.current = { providerMappings, settings };
+                                            setLoadError(null);
+                                            setIsHydrated(true);
+                                            setActiveView('settings');
+                                        }}
+                                        className="px-4 py-2 rounded-xl bg-white hover:bg-[#F1F5F9] text-[#0F172A] border border-[#E2E8F0] text-xs font-bold transition-colors"
+                                    >
+                                        {t.lanOpenSettingsBtn}
+                                    </button>
+                                )}
+                            </div>
                         </>
                     ) : (
                         <p className="text-sm font-semibold text-[#475569]">{t.loadingDb}</p>
@@ -1842,7 +2060,50 @@ export default function App() {
                     })}
                 </nav>
 
-                <div className="p-3.5 border-t border-[#E2E8F0] space-y-3 bg-slate-50/50">
+                <div className="p-3.5 border-t border-[#E2E8F0] space-y-2.5 bg-slate-50/50">
+                    {(isHostMode || isClientMode) && (
+                        <div
+                            className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-semibold ${
+                                (isHostMode && lanStatus?.state === 'hosting') ||
+                                (isClientMode && lanStatus?.state === 'connected')
+                                    ? 'bg-[#ECFDF5] text-[#059669] border-[#A7F3D0]'
+                                    : isClientMode && lanStatus?.state === 'connecting'
+                                      ? 'bg-[#F1F5F9] text-[#475569] border-[#E2E8F0]'
+                                      : 'bg-[#FEF2F2] text-[#DC2626] border-[#FECACA]'
+                            }`}
+                        >
+                            {(isHostMode && lanStatus?.state === 'hosting') ||
+                            (isClientMode && lanStatus?.state === 'connected') ? (
+                                <Wifi className="w-3.5 h-3.5 shrink-0" />
+                            ) : isClientMode && lanStatus?.state === 'connecting' ? (
+                                <RefreshCw className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                            ) : (
+                                <WifiOff className="w-3.5 h-3.5 shrink-0" />
+                            )}
+                            <div className="min-w-0">
+                                <div className="truncate">
+                                    {isHostMode
+                                        ? lanStatus?.state === 'hosting'
+                                            ? t.lanStatusHosting
+                                            : t.lanStatusHostError
+                                        : lanStatus?.state === 'connected'
+                                          ? t.lanStatusConnected
+                                          : lanStatus?.state === 'connecting'
+                                            ? t.lanStatusConnecting
+                                            : lanStatus?.state === 'unauthorized'
+                                              ? t.lanStatusUnauthorized
+                                              : lanStatus?.state === 'reconnecting'
+                                                ? t.lanStatusReconnecting
+                                                : t.lanStatusOffline}
+                                </div>
+                                {isHostMode && lanStatus?.state === 'hosting' && (
+                                    <div className="text-[10px] font-medium text-[#047857] tabular-nums truncate">
+                                        {t.lanConnectedClients.replace('{count}', String(lanStatus?.connectedClients || 0))}
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    )}
                     <div
                         className={`flex items-center gap-2.5 px-3 py-2 rounded-xl border text-xs font-semibold ${
                             scannerActive
@@ -1950,6 +2211,61 @@ export default function App() {
                     </div>
                 </header>
 
+                {(showClientAlertBanner || showHostErrorBanner) && (
+                    <div className="bg-[#FEF2F2] border-b border-[#FECACA] text-[#DC2626] px-4 lg:px-8 py-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-3 max-w-7xl mx-auto">
+                            <div className="flex items-start gap-2.5 min-w-0">
+                                {showHostErrorBanner ? (
+                                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#DC2626]" />
+                                ) : (
+                                    <WifiOff className="w-4 h-4 shrink-0 mt-0.5 text-[#DC2626]" />
+                                )}
+                                <div className="min-w-0 text-xs">
+                                    <div className="font-bold text-[#DC2626]">
+                                        {showHostErrorBanner
+                                            ? t.lanHostErrorBannerTitle
+                                            : isLanUnauthorized
+                                              ? t.lanUnauthorizedBannerTitle
+                                              : t.lanOfflineBannerTitle}
+                                    </div>
+                                    <div className="text-[#B91C1C] leading-snug mt-0.5">
+                                        {showHostErrorBanner
+                                            ? lanStatus?.lastError || t.lanStatusHostError
+                                            : isLanUnauthorized
+                                              ? t.lanUnauthorizedBannerDesc
+                                              : t.lanOfflineBannerDesc}
+                                    </div>
+                                </div>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                                {showClientAlertBanner && (
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            try {
+                                                Promise.resolve(getPharmaApi().reconnectLan?.()).catch(() => {});
+                                            } catch {
+                                                // Ignore when unavailable
+                                            }
+                                        }}
+                                        className="px-3 py-1.5 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                                    >
+                                        <RefreshCw className="w-3.5 h-3.5" />
+                                        <span>{t.lanReconnectBtn}</span>
+                                    </button>
+                                )}
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveView('settings')}
+                                    className="px-3 py-1.5 rounded-lg bg-white hover:bg-[#F1F5F9] text-[#DC2626] border border-[#FECACA] text-xs font-bold transition-colors"
+                                >
+                                    {t.lanOpenSettingsBtn}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )}
+
                 <main className={`flex-1 p-4 lg:p-8 w-full mx-auto ${activeView === 'scan' ? 'max-w-7xl' : 'max-w-6xl'}`}>
                     {activeView === 'scan' && (
                         <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
@@ -2029,6 +2345,7 @@ export default function App() {
                                 removeBasketItem={removeBasketItem}
                                 clearBasket={clearBasket}
                                 handleConfirmSale={handleConfirmSale}
+                                lanOffline={isLanOffline}
                             />
                         </div>
                     )}
@@ -2120,6 +2437,7 @@ export default function App() {
                             pruneBusy={pruneBusy}
                             onRefresh={() => loadReportsData(reportMonths)}
                             onRequestPrune={handleRequestPruneDb}
+                            isClientMode={isClientMode}
                         />
                     )}
 

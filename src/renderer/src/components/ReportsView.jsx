@@ -28,6 +28,7 @@ export default function ReportsView({
     pruneBusy = false,
     onRefresh,
     onRequestPrune,
+    isClientMode = false,
 }) {
     const [productFilter, setProductFilter] = useState('');
 
@@ -371,7 +372,7 @@ export default function ReportsView({
                     </div>
                     <button
                         type="button"
-                        disabled={pruneBusy}
+                        disabled={pruneBusy || isClientMode}
                         onClick={onRequestPrune}
                         className="px-4 py-2 rounded-xl bg-[#059669] hover:bg-[#047857] disabled:opacity-40 text-white text-xs font-bold inline-flex items-center gap-2 shadow-xs transition-colors"
                     >
@@ -379,6 +380,10 @@ export default function ReportsView({
                         <span>{t.archiveCompactBtn}</span>
                     </button>
                 </div>
+
+                {isClientMode && (
+                    <p className="text-xs text-[#475569]">{t.lanHostOnlyNotice}</p>
+                )}
 
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
                     <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">

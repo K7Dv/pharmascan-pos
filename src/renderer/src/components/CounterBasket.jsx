@@ -26,6 +26,7 @@ export default function CounterBasket({
     removeBasketItem,
     clearBasket,
     handleConfirmSale,
+    lanOffline = false,
 }) {
     return (
         <aside className={`${basketOpen ? 'xl:col-span-4' : 'xl:col-span-12'} xl:sticky xl:top-20`}>
@@ -201,11 +202,11 @@ export default function CounterBasket({
                         <div className="space-y-2 pt-1">
                             <button
                                 type="button"
-                                disabled={basket.length === 0 || saleBusy || cashInsufficient}
+                                disabled={basket.length === 0 || saleBusy || cashInsufficient || lanOffline}
                                 onClick={handleConfirmSale}
                                 className="w-full py-2.5 px-4 rounded-xl bg-[#059669] hover:bg-[#047857] disabled:opacity-40 text-white text-sm font-bold shadow-xs inline-flex items-center justify-center gap-2 transition-colors"
                             >
-                                <CheckCircle2 className="w-4 h-4" /> {t.confirmSale}
+                                <CheckCircle2 className="w-4 h-4" /> {lanOffline ? t.lanCheckoutDisabledOffline : t.confirmSale}
                             </button>
                             <button
                                 type="button"
