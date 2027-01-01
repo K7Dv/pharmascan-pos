@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, session, shell } from 'electron';
 import {
@@ -9,17 +10,210 @@ import {
   restoreFromBackup,
 } from './backup.js';
 import { createDatabaseController } from './database.js';
+import { createLanClient, testLanConnection } from './lanClient.js';
+import { createLanServer } from './lanServer.js';
+import { createMachineConfigStore, getLocalLanAddresses } from './machineConfig.js';
+
+const LOCAL_STATION_KEYS = new Set(['maxDelayMs', 'azertyFix', 'audioEnabled', 'autoAddToBasket']);
+const LOCKED_STATION_KEYS = new Set(['maxDelayMs', 'azertyFix']);
 
 let mainWindow = null;
 let dbController = null;
+let machineConfigStore = null;
+let lanServer = null;
+let lanClient = null;
+let localStateUnsub = null;
+let lanServerError = null;
+let lastSharedSettings = null;
 let dailyBackupTimer = null;
+
+function getDbPath() {
+  return path.join(app.getPath('userData'), 'pharmascan.db');
+}
 
 function getBackupDir() {
   return path.join(app.getPath('documents'), 'PharmaScan_Backups');
 }
 
+function sendToRenderer(channel, payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      mainWindow.webContents.send(channel, payload);
+    } catch {
+      // Ignore send errors during window teardown
+    }
+  }
+}
+
+function isClientMode() {
+  return machineConfigStore ? machineConfigStore.get().lanMode === 'client' : false;
+}
+
+function hostOnlyFailure() {
+  return {
+    ok: false,
+    errorCode: 'HOST_ONLY',
+    message: 'Cette action est réservée au PC Principal.',
+  };
+}
+
+function splitSharedAndLocal(settingsObj) {
+  const sharedPatch = {};
+  const localPatch = {};
+  if (!settingsObj || typeof settingsObj !== 'object') {
+    return { sharedPatch, localPatch };
+  }
+  for (const [key, value] of Object.entries(settingsObj)) {
+    if (LOCAL_STATION_KEYS.has(key)) {
+      localPatch[key] = value;
+    } else {
+      sharedPatch[key] = value;
+    }
+  }
+  return { sharedPatch, localPatch };
+}
+
+function mergeWithLocalStationSettings(dbSettings) {
+  const { sharedPatch } = splitSharedAndLocal(dbSettings || {});
+  lastSharedSettings = { ...(lastSharedSettings || {}), ...sharedPatch };
+  const stationSettings = machineConfigStore ? machineConfigStore.get().stationSettings : {};
+  return { ...(dbSettings || {}), ...stationSettings };
+}
+
+function overlayLocalSettings(result) {
+  if (
+    result &&
+    typeof result === 'object' &&
+    result.state &&
+    typeof result.state === 'object' &&
+    result.state.settings
+  ) {
+    return {
+      ...result,
+      state: {
+        ...result.state,
+        settings: mergeWithLocalStationSettings(result.state.settings),
+      },
+    };
+  }
+  return result;
+}
+
+function getLanStatusPayload() {
+  const cfg = machineConfigStore.get();
+  if (cfg.lanMode === 'client') {
+    const cStatus = lanClient
+      ? lanClient.getStatus()
+      : { state: 'idle', lastError: null, lastConnectedAt: null, hostUrl: '' };
+    return {
+      lanMode: 'client',
+      state: cStatus.state || 'idle',
+      port: cfg.lanPort,
+      hostUrl: cStatus.hostUrl || '',
+      connectedClients: 0,
+      localAddresses: getLocalLanAddresses(),
+      hostName: os.hostname(),
+      lastError: cStatus.lastError || null,
+      lastConnectedAt: cStatus.lastConnectedAt || null,
+    };
+  }
+  if (cfg.lanMode === 'host') {
+    const sInfo = lanServer ? lanServer.getInfo() : { running: false, port: cfg.lanPort, connectedClients: 0 };
+    return {
+      lanMode: 'host',
+      state: sInfo.running ? 'hosting' : 'host_error',
+      port: sInfo.port || cfg.lanPort,
+      hostUrl: '',
+      connectedClients: sInfo.connectedClients || 0,
+      localAddresses: getLocalLanAddresses(),
+      hostName: os.hostname(),
+      lastError: lanServerError,
+      lastConnectedAt: null,
+    };
+  }
+  return {
+    lanMode: 'standalone',
+    state: 'standalone',
+    port: cfg.lanPort,
+    hostUrl: '',
+    connectedClients: 0,
+    localAddresses: getLocalLanAddresses(),
+    hostName: os.hostname(),
+    lastError: null,
+    lastConnectedAt: null,
+  };
+}
+
+function getLanConfigPayload(includeKey) {
+  const cfg = machineConfigStore.get();
+  return {
+    ...cfg,
+    pairingKey: includeKey ? cfg.pairingKey : '',
+    localAddresses: getLocalLanAddresses(),
+    hostName: os.hostname(),
+    status: getLanStatusPayload(),
+  };
+}
+
+async function callDb(method, args = []) {
+  let res;
+  if (isClientMode()) {
+    if (!lanClient) {
+      const err = new Error('LAN client is not connected');
+      err.code = 'LAN_OFFLINE';
+      throw err;
+    }
+    res = await lanClient.callRpc(method, args);
+  } else {
+    if (!dbController) {
+      throw new Error('Database is not open');
+    }
+    res = dbController[method](...args);
+  }
+
+  if (method === 'getAllState' && res && typeof res === 'object' && res.settings) {
+    return {
+      ...res,
+      settings: mergeWithLocalStationSettings(res.settings),
+    };
+  }
+  if (method === 'getSettings' && res && typeof res === 'object') {
+    return mergeWithLocalStationSettings(res);
+  }
+  return overlayLocalSettings(res);
+}
+
+async function getCurrentOwnerAuthStatus() {
+  if (isClientMode()) {
+    return await lanClient.callRpc('getOwnerAuthStatus', []);
+  }
+  return dbController.getOwnerAuthStatus();
+}
+
+async function canModifyLanConfig() {
+  if (isClientMode()) {
+    if (lanClient && lanClient.getStatus().state === 'connected') {
+      try {
+        const ownerAuth = await lanClient.callRpc('getOwnerAuthStatus', []);
+        if (ownerAuth?.hasPin && !ownerAuth.unlocked) {
+          return { allowed: false, ownerAuth };
+        }
+      } catch {
+        // Offline / unreachable / unauthorized recovery path
+        return { allowed: true, ownerAuth: null };
+      }
+    }
+    return { allowed: true, ownerAuth: null };
+  }
+  const ownerAuth = dbController ? dbController.getOwnerAuthStatus() : { hasPin: false, unlocked: true };
+  if (ownerAuth.hasPin && !ownerAuth.unlocked) {
+    return { allowed: false, ownerAuth };
+  }
+  return { allowed: true, ownerAuth };
+}
+
 async function runDailyBackupIfNeeded() {
-  if (!dbController) return;
+  if (!dbController || isClientMode()) return;
   try {
     const today = formatDateStamp(new Date());
     const backupDir = getBackupDir();
@@ -42,7 +236,7 @@ async function runDailyBackupIfNeeded() {
 }
 
 async function runAutoPruneIfNeeded() {
-  if (!dbController) return;
+  if (!dbController || isClientMode()) return;
   try {
     const prunable = dbController.countPrunableRecords(13);
     if (prunable.salesCount <= 0 && prunable.purchasesCount <= 0) {
@@ -63,74 +257,223 @@ async function runAutoPruneIfNeeded() {
   }
 }
 
-function registerIpcHandlers() {
-  ipcMain.handle('pharma:state:getAll', () => dbController.getAllState());
+function clearBackupTimer() {
+  if (dailyBackupTimer) {
+    clearInterval(dailyBackupTimer);
+    dailyBackupTimer = null;
+  }
+}
 
-  ipcMain.handle('pharma:products:list', () => dbController.listProducts());
-  ipcMain.handle('pharma:products:save', (_e, items) => dbController.saveProducts(items));
-  ipcMain.handle('pharma:products:upsert', (_e, product) => dbController.upsertProduct(product));
+async function applyLanMode() {
+  if (localStateUnsub) {
+    localStateUnsub();
+    localStateUnsub = null;
+  }
+  if (lanClient) {
+    lanClient.stop();
+    lanClient = null;
+  }
+  if (lanServer) {
+    try {
+      await lanServer.stop();
+    } catch (err) {
+      console.error('[PharmaScan] Failed to stop LAN server:', err);
+    }
+    lanServer = null;
+  }
+  lanServerError = null;
+  clearBackupTimer();
+
+  const cfg = machineConfigStore.get();
+
+  if (cfg.lanMode === 'client') {
+    if (dbController) {
+      dbController.close();
+      dbController = null;
+    }
+    lastSharedSettings = null;
+    lanClient = createLanClient({
+      getConfig: () => machineConfigStore.get(),
+      onStatusChange: () => {
+        sendToRenderer('pharma:lan:statusChanged', getLanStatusPayload());
+      },
+      onStateEvent: (ev) => {
+        sendToRenderer('pharma:lan:stateChanged', ev);
+      },
+    });
+    lanClient.startEvents();
+  } else {
+    if (!dbController) {
+      dbController = createDatabaseController({ dbPath: getDbPath(), isPackaged: app.isPackaged });
+      dbController.open();
+    }
+    localStateUnsub = dbController.onStateChange((ev) => {
+      sendToRenderer('pharma:lan:stateChanged', { type: 'state', ...ev });
+    });
+
+    if (cfg.lanMode === 'host') {
+      lanServer = createLanServer({
+        dbController,
+        getPairingKey: () => machineConfigStore.get().pairingKey,
+        host: '0.0.0.0',
+        port: cfg.lanPort,
+      });
+      try {
+        await lanServer.start();
+      } catch (err) {
+        console.error('[PharmaScan] Failed to start LAN server:', err);
+        lanServerError = err?.message || 'Impossible de démarrer le serveur LAN';
+      }
+    }
+
+    runDailyBackupIfNeeded()
+      .then(() => runAutoPruneIfNeeded())
+      .catch((err) => console.error('[PharmaScan] Background maintenance failed:', err));
+
+    dailyBackupTimer = setInterval(() => {
+      runDailyBackupIfNeeded().catch((err) =>
+        console.error('[PharmaScan] Scheduled backup failed:', err)
+      );
+    }, 60 * 60 * 1000);
+  }
+
+  sendToRenderer('pharma:lan:statusChanged', getLanStatusPayload());
+}
+
+function registerIpcHandlers() {
+  ipcMain.handle('pharma:state:getAll', () => callDb('getAllState', []));
+
+  ipcMain.handle('pharma:products:list', () => callDb('listProducts', []));
+  ipcMain.handle('pharma:products:save', (_e, items) => callDb('saveProducts', [items]));
+  ipcMain.handle('pharma:products:upsert', (_e, product) => callDb('upsertProduct', [product]));
   ipcMain.handle('pharma:products:saveAtomic', (_e, product, options) =>
-    dbController.saveProductAtomic(product, options || {})
+    callDb('saveProductAtomic', [product, options || {}])
   );
-  ipcMain.handle('pharma:products:delete', (_e, id) => dbController.deleteProduct(id));
-  ipcMain.handle('pharma:products:deleteAtomic', (_e, id) => dbController.deleteProductAtomic(id));
+  ipcMain.handle('pharma:products:delete', (_e, id) => callDb('deleteProduct', [id]));
+  ipcMain.handle('pharma:products:deleteAtomic', (_e, id) => callDb('deleteProductAtomic', [id]));
   ipcMain.handle('pharma:products:adjustStock', (_e, productId, delta) =>
-    dbController.adjustProductStockAtomic(productId, delta)
+    callDb('adjustProductStockAtomic', [productId, delta])
   );
   ipcMain.handle('pharma:products:previewImport', (_e, rows) =>
-    dbController.previewImportProducts(rows)
+    callDb('previewImportProducts', [rows])
   );
   ipcMain.handle('pharma:products:importUpsert', (_e, rows, options) =>
-    dbController.importProductsUpsert(rows, options || {})
+    callDb('importProductsUpsert', [rows, options || {}])
   );
 
-  ipcMain.handle('pharma:batches:list', () => dbController.listBatches());
-  ipcMain.handle('pharma:batches:save', (_e, items) => dbController.saveBatches(items));
+  ipcMain.handle('pharma:batches:list', () => callDb('listBatches', []));
+  ipcMain.handle('pharma:batches:save', (_e, items) => callDb('saveBatches', [items]));
   ipcMain.handle('pharma:batches:add', (_e, productId, batchData) =>
-    dbController.addBatchAtomic(productId, batchData)
+    callDb('addBatchAtomic', [productId, batchData])
   );
   ipcMain.handle('pharma:batches:adjustQty', (_e, batchId, delta) =>
-    dbController.adjustBatchQtyAtomic(batchId, delta)
+    callDb('adjustBatchQtyAtomic', [batchId, delta])
   );
 
-  ipcMain.handle('pharma:mappings:list', () => dbController.listProviderMappings());
-  ipcMain.handle('pharma:mappings:save', (_e, items) => dbController.saveProviderMappings(items));
+  ipcMain.handle('pharma:mappings:list', () => callDb('listProviderMappings', []));
+  ipcMain.handle('pharma:mappings:save', (_e, items) => callDb('saveProviderMappings', [items]));
 
-  ipcMain.handle('pharma:sales:list', () => dbController.listSales());
-  ipcMain.handle('pharma:sales:recent', (_e, limit) => dbController.listSales(limit));
-  ipcMain.handle('pharma:sales:complete', (_e, payload) => dbController.completeSale(payload));
+  ipcMain.handle('pharma:sales:list', () => callDb('listSales', []));
+  ipcMain.handle('pharma:sales:recent', (_e, limit) => callDb('listSales', [limit]));
+  ipcMain.handle('pharma:sales:complete', (_e, payload) => callDb('completeSale', [payload]));
   ipcMain.handle('pharma:sales:todaySummary', (_e, localDateStr) =>
-    dbController.getTodaySalesSummary(localDateStr)
+    callDb('getTodaySalesSummary', [localDateStr])
   );
   ipcMain.handle('pharma:stats:period', (_e, months) =>
-    dbController.getPeriodStatistics(months)
+    callDb('getPeriodStatistics', [months])
   );
 
-  ipcMain.handle('pharma:history:list', () => dbController.listScanHistory());
-  ipcMain.handle('pharma:history:save', (_e, items) => dbController.saveScanHistory(items));
-  ipcMain.handle('pharma:history:record', (_e, entry) => dbController.recordScanHistory(entry));
+  ipcMain.handle('pharma:history:list', () => callDb('listScanHistory', []));
+  ipcMain.handle('pharma:history:save', (_e, items) => callDb('saveScanHistory', [items]));
+  ipcMain.handle('pharma:history:record', (_e, entry) => callDb('recordScanHistory', [entry]));
 
-  ipcMain.handle('pharma:settings:get', () => dbController.getSettings());
-  ipcMain.handle('pharma:settings:save', (_e, settings) => dbController.saveSettings(settings));
-  ipcMain.handle('pharma:auth:status', () => dbController.getOwnerAuthStatus());
-  ipcMain.handle('pharma:auth:setPin', (_e, payload) => dbController.setOwnerPin(payload || {}));
-  ipcMain.handle('pharma:auth:unlock', (_e, pin) => dbController.unlockOwnerSession(pin));
-  ipcMain.handle('pharma:auth:lock', () => dbController.lockOwnerSession());
+  ipcMain.handle('pharma:settings:get', () => callDb('getSettings', []));
+  ipcMain.handle('pharma:settings:save', async (_e, settings) => {
+    const { sharedPatch, localPatch } = splitSharedAndLocal(settings);
+    const currentStation = machineConfigStore.get().stationSettings;
+
+    let lockedLocalChanged = false;
+    for (const key of LOCKED_STATION_KEYS) {
+      if (key in localPatch && localPatch[key] !== currentStation[key]) {
+        lockedLocalChanged = true;
+        break;
+      }
+    }
+
+    let sharedChanged = false;
+    if (Object.keys(sharedPatch).length > 0) {
+      if (lastSharedSettings === null) {
+        sharedChanged = true;
+      } else {
+        for (const [k, v] of Object.entries(sharedPatch)) {
+          if (lastSharedSettings[k] !== v) {
+            sharedChanged = true;
+            break;
+          }
+        }
+      }
+    }
+
+    if (lockedLocalChanged && !sharedChanged) {
+      const ownerAuth = await getCurrentOwnerAuthStatus();
+      if (ownerAuth?.hasPin && !ownerAuth.unlocked) {
+        return {
+          ok: false,
+          errorCode: 'OWNER_LOCKED',
+          message: 'Owner PIN required to change counter settings',
+          ownerAuth,
+        };
+      }
+    }
+
+    if (sharedChanged) {
+      const dbRes = isClientMode()
+        ? await lanClient.callRpc('saveSettings', [sharedPatch])
+        : dbController.saveSettings(sharedPatch);
+      if (dbRes && typeof dbRes === 'object' && dbRes.ok === false && dbRes.errorCode === 'OWNER_LOCKED') {
+        return dbRes;
+      }
+      if (dbRes && typeof dbRes === 'object' && dbRes.ok !== false) {
+        const { sharedPatch: savedShared } = splitSharedAndLocal(dbRes);
+        lastSharedSettings = { ...(lastSharedSettings || {}), ...savedShared };
+      }
+    }
+
+    if (Object.keys(localPatch).length > 0) {
+      machineConfigStore.update({ stationSettings: localPatch });
+    }
+
+    return {
+      ...(lastSharedSettings || {}),
+      ...machineConfigStore.get().stationSettings,
+    };
+  });
+
+  ipcMain.handle('pharma:auth:status', () => callDb('getOwnerAuthStatus', []));
+  ipcMain.handle('pharma:auth:setPin', (_e, payload) => callDb('setOwnerPin', [payload || {}]));
+  ipcMain.handle('pharma:auth:unlock', (_e, pin) => callDb('unlockOwnerSession', [pin]));
+  ipcMain.handle('pharma:auth:lock', () => callDb('lockOwnerSession', []));
   ipcMain.handle('pharma:auth:disablePin', (_e, currentPin) =>
-    dbController.disableOwnerPin(currentPin)
+    callDb('disableOwnerPin', [currentPin])
   );
   ipcMain.handle('pharma:auth:setAutoLock', (_e, minutes) =>
-    dbController.setOwnerAutoLockMinutes(minutes)
+    callDb('setOwnerAutoLockMinutes', [minutes])
   );
-  ipcMain.handle('pharma:meta:setDemo', (_e, isDemoData) => ({
-    isDemoData: dbController.setDemoFlag(isDemoData),
-  }));
-  ipcMain.handle('pharma:meta:resetDemo', () => dbController.resetDemoData());
-  ipcMain.handle('pharma:meta:clearAll', () => dbController.clearAllData());
 
-  ipcMain.handle('pharma:backup:dir', () => getBackupDir());
-  ipcMain.handle('pharma:backup:list', () => listBackups(getBackupDir()));
+  ipcMain.handle('pharma:meta:setDemo', async (_e, isDemoData) => ({
+    isDemoData: await callDb('setDemoFlag', [isDemoData]),
+  }));
+  ipcMain.handle('pharma:meta:resetDemo', () =>
+    isClientMode() ? hostOnlyFailure() : overlayLocalSettings(dbController.resetDemoData())
+  );
+  ipcMain.handle('pharma:meta:clearAll', () =>
+    isClientMode() ? hostOnlyFailure() : overlayLocalSettings(dbController.clearAllData())
+  );
+
+  ipcMain.handle('pharma:backup:dir', () => (isClientMode() ? '' : getBackupDir()));
+  ipcMain.handle('pharma:backup:list', () => (isClientMode() ? [] : listBackups(getBackupDir())));
   ipcMain.handle('pharma:backup:openDir', async () => {
+    if (isClientMode()) return hostOnlyFailure();
     if (!dbController.isOwnerUnlocked()) {
       return {
         ok: false,
@@ -144,6 +487,7 @@ function registerIpcHandlers() {
     return await shell.openPath(dir);
   });
   ipcMain.handle('pharma:backup:now', async () => {
+    if (isClientMode()) return hostOnlyFailure();
     if (!dbController.isOwnerUnlocked()) {
       return {
         ok: false,
@@ -159,10 +503,11 @@ function registerIpcHandlers() {
     });
   });
   ipcMain.handle('pharma:backup:restoreJson', (_e, snapshot) =>
-    dbController.restoreJsonState(snapshot)
+    isClientMode() ? hostOnlyFailure() : overlayLocalSettings(dbController.restoreJsonState(snapshot))
   );
-  ipcMain.handle('pharma:db:stats', () => dbController.getDatabaseStats());
+  ipcMain.handle('pharma:db:stats', () => callDb('getDatabaseStats', []));
   ipcMain.handle('pharma:db:prune', async (_e, options = {}) => {
+    if (isClientMode()) return hostOnlyFailure();
     if (!dbController.isOwnerUnlocked()) {
       return {
         ok: false,
@@ -196,6 +541,7 @@ function registerIpcHandlers() {
     return { ...res, safetyBackup: safety?.fileName || null };
   });
   ipcMain.handle('pharma:backup:restore', async (_e, explicitPath) => {
+    if (isClientMode()) return hostOnlyFailure();
     if (!dbController.isOwnerUnlocked()) {
       return {
         ok: false,
@@ -223,7 +569,7 @@ function registerIpcHandlers() {
       sourcePath = selection.filePaths[0];
     }
 
-    return await restoreFromBackup({
+    const res = await restoreFromBackup({
       sourcePath,
       dbPath: dbController.dbPath,
       backupDir: getBackupDir(),
@@ -233,6 +579,99 @@ function registerIpcHandlers() {
       getAllState: () => dbController.getAllState(),
       maxKeep: DEFAULT_MAX_BACKUPS,
     });
+    if (res?.ok) {
+      dbController.notifyStateChange('restore');
+    }
+    return overlayLocalSettings(res);
+  });
+
+  // LAN Management IPC Handlers
+  ipcMain.handle('pharma:lan:getConfig', async () => {
+    let includeKey = true;
+    if (isClientMode()) {
+      if (lanClient && lanClient.getStatus().state === 'connected') {
+        try {
+          const auth = await lanClient.callRpc('getOwnerAuthStatus', []);
+          includeKey = !(auth?.hasPin && !auth.unlocked);
+        } catch {
+          // Offline / disconnected recovery: allow viewing/editing pairing key
+          includeKey = true;
+        }
+      } else {
+        includeKey = true;
+      }
+    } else if (dbController) {
+      const auth = dbController.getOwnerAuthStatus();
+      includeKey = !(auth?.hasPin && !auth.unlocked);
+    }
+    return getLanConfigPayload(includeKey);
+  });
+
+  ipcMain.handle('pharma:lan:getStatus', () => getLanStatusPayload());
+
+  ipcMain.handle('pharma:lan:updateConfig', async (_e, patch = {}) => {
+    const check = await canModifyLanConfig();
+    if (!check.allowed) {
+      return {
+        ok: false,
+        errorCode: 'OWNER_LOCKED',
+        message: 'Owner PIN required',
+        ownerAuth: check.ownerAuth,
+      };
+    }
+    try {
+      machineConfigStore.update(patch);
+    } catch (err) {
+      return {
+        ok: false,
+        errorCode: 'INVALID_CONFIG',
+        message: err?.message || 'Configuration LAN invalide',
+      };
+    }
+    await applyLanMode();
+    return {
+      ok: true,
+      config: getLanConfigPayload(true),
+      status: getLanStatusPayload(),
+    };
+  });
+
+  ipcMain.handle('pharma:lan:regenerateKey', async () => {
+    if (isClientMode()) return hostOnlyFailure();
+    const check = await canModifyLanConfig();
+    if (!check.allowed) {
+      return {
+        ok: false,
+        errorCode: 'OWNER_LOCKED',
+        message: 'Owner PIN required',
+        ownerAuth: check.ownerAuth,
+      };
+    }
+    machineConfigStore.regeneratePairingKey();
+    await applyLanMode();
+    return {
+      ok: true,
+      config: getLanConfigPayload(true),
+      status: getLanStatusPayload(),
+    };
+  });
+
+  ipcMain.handle('pharma:lan:testConnection', async (_e, payload = {}) => {
+    const cfg = machineConfigStore.get();
+    return await testLanConnection({
+      hostAddress: payload?.hostAddress !== undefined ? payload.hostAddress : cfg.hostAddress,
+      port: payload?.port !== undefined ? Number(payload.port) : cfg.lanPort,
+      pairingKey: payload?.pairingKey !== undefined ? payload.pairingKey : cfg.pairingKey,
+      clientId: cfg.clientId,
+    });
+  });
+
+  ipcMain.handle('pharma:lan:reconnect', () => {
+    if (isClientMode() && lanClient) {
+      lanClient.stop();
+      lanClient.startEvents();
+    }
+    return getLanStatusPayload();
   });
 }
 
@@ -283,32 +722,43 @@ if (!gotLock) {
   });
 
   app.whenReady().then(async () => {
-    const dbPath = path.join(app.getPath('userData'), 'pharmascan.db');
-    dbController = createDatabaseController({ dbPath, isPackaged: app.isPackaged });
-    dbController.open();
+    const machineConfigPath = path.join(app.getPath('userData'), 'machine-config.json');
+    const configExisted = fs.existsSync(machineConfigPath);
+    machineConfigStore = createMachineConfigStore({ configPath: machineConfigPath });
+    const cfg = machineConfigStore.load();
+
+    if (cfg.lanMode !== 'client') {
+      dbController = createDatabaseController({ dbPath: getDbPath(), isPackaged: app.isPackaged });
+      dbController.open();
+      if (!configExisted) {
+        const legacy = dbController.getSettings();
+        machineConfigStore.update({
+          stationSettings: {
+            maxDelayMs: legacy.maxDelayMs,
+            azertyFix: legacy.azertyFix,
+            audioEnabled: legacy.audioEnabled,
+          },
+        });
+      }
+    }
 
     registerIpcHandlers();
     const devServerUrl = process.env.ELECTRON_RENDERER_URL;
-  if (!devServerUrl) {
-    session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
-      callback({
-        responseHeaders: {
-          ...details.responseHeaders,
-          'Content-Security-Policy': [
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:;",
-          ],
-        },
+    if (!devServerUrl) {
+      session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+        callback({
+          responseHeaders: {
+            ...details.responseHeaders,
+            'Content-Security-Policy': [
+              "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:;",
+            ],
+          },
+        });
       });
-    });
-  }
+    }
 
-  createWindow();
-
-    await runDailyBackupIfNeeded();
-    await runAutoPruneIfNeeded();
-    dailyBackupTimer = setInterval(() => {
-      runDailyBackupIfNeeded();
-    }, 60 * 60 * 1000);
+    await applyLanMode();
+    createWindow();
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
@@ -318,9 +768,18 @@ if (!gotLock) {
   });
 
   app.on('before-quit', () => {
-    if (dailyBackupTimer) {
-      clearInterval(dailyBackupTimer);
-      dailyBackupTimer = null;
+    clearBackupTimer();
+    if (localStateUnsub) {
+      localStateUnsub();
+      localStateUnsub = null;
+    }
+    if (lanClient) {
+      lanClient.stop();
+      lanClient = null;
+    }
+    if (lanServer) {
+      lanServer.stop().catch(() => {});
+      lanServer = null;
     }
     if (dbController) {
       dbController.close();

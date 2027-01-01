@@ -70,4 +70,24 @@ contextBridge.exposeInMainWorld('pharmaAPI', {
   // Database Maintenance
   getDatabaseStats: () => ipcRenderer.invoke('pharma:db:stats'),
   pruneOldRecords: (options) => ipcRenderer.invoke('pharma:db:prune', options || {}),
+
+  // LAN Host / Client Mode
+  getLanConfig: () => ipcRenderer.invoke('pharma:lan:getConfig'),
+  getLanStatus: () => ipcRenderer.invoke('pharma:lan:getStatus'),
+  updateLanConfig: (patch) => ipcRenderer.invoke('pharma:lan:updateConfig', patch),
+  regeneratePairingKey: () => ipcRenderer.invoke('pharma:lan:regenerateKey'),
+  testLanConnection: (payload) => ipcRenderer.invoke('pharma:lan:testConnection', payload),
+  reconnectLan: () => ipcRenderer.invoke('pharma:lan:reconnect'),
+  onLanStateChanged: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const handler = (_e, payload) => callback(payload);
+    ipcRenderer.on('pharma:lan:stateChanged', handler);
+    return () => ipcRenderer.removeListener('pharma:lan:stateChanged', handler);
+  },
+  onLanStatusChanged: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const handler = (_e, payload) => callback(payload);
+    ipcRenderer.on('pharma:lan:statusChanged', handler);
+    return () => ipcRenderer.removeListener('pharma:lan:statusChanged', handler);
+  },
 });
