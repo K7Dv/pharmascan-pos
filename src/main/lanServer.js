@@ -135,7 +135,7 @@ function readJsonBody(req, maxBytes = MAX_RPC_BODY_BYTES) {
   });
 }
 
-export function createLanServer({ dbController, getPairingKey, host = '0.0.0.0', port = 3847 }) {
+export function createLanServer({ dbController, getPairingKey, host = '0.0.0.0', port = 3847, onClientsChange }) {
   if (!dbController) throw new TypeError('dbController is required');
   if (typeof getPairingKey !== 'function') throw new TypeError('getPairingKey must be a function');
 
@@ -147,23 +147,35 @@ export function createLanServer({ dbController, getPairingKey, host = '0.0.0.0',
   let unsubscribeState = null;
   const sseClients = new Set();
 
+  function notifyClientsChange() {
+    try {
+      onClientsChange?.(sseClients.size);
+    } catch {
+      // Isolate listener failures
+    }
+  }
+
   function removeSseClient(res) {
-    sseClients.delete(res);
+    if (sseClients.delete(res)) {
+      notifyClientsChange();
+    }
   }
 
   function broadcastSse(eventName, payload) {
     const frame = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+    let removed = false;
     for (const res of sseClients) {
       if (res.writableEnded || res.destroyed) {
-        sseClients.delete(res);
+        if (sseClients.delete(res)) removed = true;
         continue;
       }
       try {
         res.write(frame);
       } catch {
-        sseClients.delete(res);
+        if (sseClients.delete(res)) removed = true;
       }
     }
+    if (removed) notifyClientsChange();
   }
 
   async function handleRequest(req, res) {
@@ -203,6 +215,7 @@ export function createLanServer({ dbController, getPairingKey, host = '0.0.0.0',
       res.flushHeaders?.();
       res.write(`event: ready\ndata: ${JSON.stringify({ rev: dbController.getStateRev() })}\n\n`);
       sseClients.add(res);
+      notifyClientsChange();
       const cleanup = () => removeSseClient(res);
       req.on('close', cleanup);
       res.on('close', cleanup);
@@ -305,17 +318,19 @@ export function createLanServer({ dbController, getPairingKey, host = '0.0.0.0',
         });
 
         heartbeatTimer = setInterval(() => {
+          let removed = false;
           for (const res of sseClients) {
             if (res.writableEnded || res.destroyed) {
-              sseClients.delete(res);
+              if (sseClients.delete(res)) removed = true;
               continue;
             }
             try {
               res.write(': ping\n\n');
             } catch {
-              sseClients.delete(res);
+              if (sseClients.delete(res)) removed = true;
             }
           }
+          if (removed) notifyClientsChange();
         }, HEARTBEAT_INTERVAL_MS);
         heartbeatTimer.unref?.();
 
@@ -348,7 +363,9 @@ export function createLanServer({ dbController, getPairingKey, host = '0.0.0.0',
         // Ignore already closed stream
       }
     }
+    const hadClients = sseClients.size > 0;
     sseClients.clear();
+    if (hadClients) notifyClientsChange();
 
     if (!server) {
       running = false;

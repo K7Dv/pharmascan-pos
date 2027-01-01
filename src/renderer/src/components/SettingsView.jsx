@@ -44,6 +44,7 @@ export default function SettingsView({
     lanConfig = null,
     lanStatus = null,
     isClientMode = false,
+    isLanOffline = false,
     onUpdateLanConfig,
     onRegeneratePairingKey,
     onTestLanConnection,
@@ -93,8 +94,14 @@ export default function SettingsView({
 
     const handleCopyText = async (value) => {
         if (!value) return;
+        const text = String(value);
         try {
-            await navigator.clipboard?.writeText(String(value));
+            if (typeof window !== 'undefined' && window.pharmaAPI?.copyToClipboard) {
+                await window.pharmaAPI.copyToClipboard(text);
+                showToast(t.lanCopiedToast);
+                return;
+            }
+            await navigator.clipboard?.writeText(text);
             showToast(t.lanCopiedToast);
         } catch {
             // Ignore clipboard errors in restricted environments
@@ -215,6 +222,24 @@ export default function SettingsView({
         return res?.message || t.pinWrongError;
     };
 
+    const resolvePinException = (err) => {
+        const code = String(err?.code || err?.errorCode || '').toUpperCase();
+        const rawMsg = String(err?.message || '');
+        if (code === 'LAN_UNAUTHORIZED' || /LAN_UNAUTHORIZED|Invalid pairing key/i.test(rawMsg)) {
+            return t.errLanUnauthorized;
+        }
+        if (code === 'LAN_TIMEOUT' || /LAN_TIMEOUT|timed out/i.test(rawMsg)) {
+            return t.errLanTimeout;
+        }
+        if (
+            code === 'LAN_OFFLINE' ||
+            /LAN_OFFLINE|ECONNREFUSED|EHOSTUNREACH|ENOTFOUND|LAN client is not connected/i.test(rawMsg)
+        ) {
+            return t.errLanOffline;
+        }
+        return rawMsg || t.pinWrongError;
+    };
+
     const handleSetInitialPin = async (e) => {
         e.preventDefault();
         if (pinBusy) return;
@@ -236,6 +261,8 @@ export default function SettingsView({
             }
             setNewPin('');
             setConfirmPin('');
+        } catch (err) {
+            setPinError(resolvePinException(err));
         } finally {
             setPinBusy(false);
         }
@@ -264,6 +291,8 @@ export default function SettingsView({
             setNewPin('');
             setConfirmPin('');
             setPinMode('none');
+        } catch (err) {
+            setPinError(resolvePinException(err));
         } finally {
             setPinBusy(false);
         }
@@ -282,6 +311,8 @@ export default function SettingsView({
             }
             setRemovePin('');
             setPinMode('none');
+        } catch (err) {
+            setPinError(resolvePinException(err));
         } finally {
             setPinBusy(false);
         }
@@ -318,6 +349,11 @@ export default function SettingsView({
                 </div>
 
                 {!ownerAuth?.hasPin ? (
+                    isClientMode && isLanOffline ? (
+                        <div className="p-3.5 rounded-xl bg-[#F1F5F9] border border-[#E2E8F0] text-xs text-[#475569] leading-relaxed">
+                            {t.lanPinOfflineHint}
+                        </div>
+                    ) : (
                     <div className="space-y-4">
                         <div className="p-3.5 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] text-xs text-[#047857] leading-relaxed">
                             {t.ownerNoPinBanner}
@@ -359,6 +395,7 @@ export default function SettingsView({
                             <p className="text-xs font-semibold text-[#DC2626] bg-[#FEF2F2] border border-[#FECACA] rounded-lg px-3 py-2">{pinError}</p>
                         )}
                     </div>
+                    )
                 ) : (
                     <div className="space-y-4">
                         <p className="text-xs text-[#475569] leading-relaxed">{t.ownerPinActiveDesc}</p>

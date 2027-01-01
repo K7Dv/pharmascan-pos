@@ -28,6 +28,7 @@ export default function ImportView({
     handleImportFile,
     handleSheetChange,
     executeCsvImport,
+    importBusy = false,
     showToast,
     isOwnerLocked = false,
     onRequestUnlock,
@@ -309,11 +310,11 @@ export default function ImportView({
                                 {t.addStockOnImportCheck}
                             </label>
                             <button
-                                disabled={!hasDryRun}
+                                disabled={!hasDryRun || importBusy}
                                 onClick={executeCsvImport}
                                 className="px-5 py-2.5 rounded-xl bg-[#059669] hover:bg-[#047857] disabled:opacity-40 text-white text-sm font-bold inline-flex items-center gap-2 shadow-xs transition-colors"
                             >
-                                <CheckCircle2 className="w-4 h-4" /> {t.runImport}
+                                <CheckCircle2 className="w-4 h-4" /> {importBusy ? t.importingBtn : t.runImport}
                             </button>
                         </div>
                     </div>

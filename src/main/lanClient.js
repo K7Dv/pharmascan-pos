@@ -151,7 +151,14 @@ export async function testLanConnection({
   }
 }
 
-export function createLanClient({ getConfig, onStatusChange, onStateEvent, reconnectDelayMs = null }) {
+export function createLanClient({
+  getConfig,
+  onStatusChange,
+  onStateEvent,
+  reconnectDelayMs = null,
+  sseConnectTimeoutMs = 10000,
+  sseIdleTimeoutMs = 45000,
+}) {
   if (typeof getConfig !== 'function') throw new TypeError('getConfig must be a function');
 
   let status = {
@@ -293,6 +300,8 @@ export function createLanClient({ getConfig, onStatusChange, onStateEvent, recon
       scheduleReconnect(reason);
     };
 
+    const onConnectTimeout = () => handleDisconnect('SSE connect timeout');
+
     const req = http.request(
       {
         hostname: url.hostname,
@@ -332,6 +341,10 @@ export function createLanClient({ getConfig, onStatusChange, onStateEvent, recon
           return;
         }
 
+        req.removeListener('timeout', onConnectTimeout);
+        req.setTimeout(0);
+        res.setTimeout(sseIdleTimeoutMs, () => handleDisconnect('SSE heartbeat timeout'));
+
         attemptIndex = 0;
         setStatus({
           state: 'connected',
@@ -362,6 +375,7 @@ export function createLanClient({ getConfig, onStatusChange, onStateEvent, recon
     );
 
     activeSseReq = req;
+    req.setTimeout(sseConnectTimeoutMs, onConnectTimeout);
     req.on('error', (err) => handleDisconnect(err?.message || 'SSE connection failed'));
     req.end();
   }

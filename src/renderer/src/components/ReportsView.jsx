@@ -335,7 +335,8 @@ export default function ReportsView({
                             </thead>
                             <tbody className="divide-y divide-[#E2E8F0]">
                                 {archived.map((m) => {
-                                    const net = Number(m.salesTotal || 0) - Number(m.purchasesTotal || 0);
+                                    const rawNet = Number(m.salesTotal || 0) - Number(m.purchasesTotal || 0);
+                                    const net = Math.abs(rawNet) < 0.005 ? 0 : Math.round((rawNet + Number.EPSILON) * 100) / 100;
                                     return (
                                         <tr key={m.month} className="hover:bg-[#F8FAFC]">
                                             <td className="px-5 py-2.5 font-mono font-bold text-[#475569] text-start">{m.month}</td>

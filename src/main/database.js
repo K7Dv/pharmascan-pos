@@ -1179,8 +1179,24 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
     }
 
     const id = String(product.id || makeId('p'));
+    const derivedAltCodes = Array.isArray(product.altCodes)
+      ? deriveAltCodes(cleanCode, product.altCodes)
+      : deriveAltCodes(cleanCode);
+    let duplicateProduct = null;
     withTransaction(getDb(), () => {
       const existingRow = db.prepare('SELECT id, stock FROM products WHERE id = ?').get(id);
+      if (!existingRow) {
+        const existingProducts = db
+          .prepare('SELECT * FROM products')
+          .all()
+          .map(mapProductRow);
+        const { byCode } = buildProductCodeIndex(existingProducts);
+        const dup = findMatchedProduct(byCode, { code: cleanCode, altCodes: derivedAltCodes });
+        if (dup) {
+          duplicateProduct = { id: dup.id, name: dup.name, code: dup.code };
+          return;
+        }
+      }
       const prevStock = existingRow ? clampStockInt(existingRow.stock) : 0;
       const prevBatchMap =
         existingRow && Array.isArray(product.batches)
@@ -1196,7 +1212,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
       upsertProductStmt().run(
         id,
         cleanCode,
-        JSON.stringify(Array.isArray(product.altCodes) ? product.altCodes : deriveAltCodes(cleanCode)),
+        JSON.stringify(derivedAltCodes),
         String(product.format || inferCodeFormat(cleanCode)),
         cleanName,
         String(product.dci || '').trim(),
@@ -1244,6 +1260,16 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
       }
       markInitialized(db);
     });
+
+    if (duplicateProduct) {
+      return {
+        ok: false,
+        errorCode: 'DUPLICATE_CODE',
+        message: 'A product with this barcode already exists',
+        existingProduct: duplicateProduct,
+        state: getAllState(),
+      };
+    }
 
     touchOwnerActivity();
     emitStateChange('products');

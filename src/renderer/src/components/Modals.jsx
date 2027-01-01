@@ -9,7 +9,7 @@ export function QuickAddModal({ parsed, currency, t, onClose, onSave }) {
         name: pre.name || '',
         dci: pre.dci || '',
         purchasePrice: pre.purchasePrice !== undefined && pre.purchasePrice !== null ? String(pre.purchasePrice) : '',
-        price: pre.price || '',
+        price: pre.price !== undefined && pre.price !== null ? String(pre.price) : '',
         brand: pre.brand || '',
         tags: pre.tags || '',
         stock: String(initialStock),
@@ -468,6 +468,21 @@ export function OwnerPinModal({ t, onClose, onUnlock }) {
                     setError(t.pinWrongError);
                 }
                 setTimeout(() => inputRef.current?.focus(), 40);
+            }
+        } catch (err) {
+            const code = String(err?.code || err?.errorCode || '').toUpperCase();
+            const rawMsg = String(err?.message || '');
+            if (code === 'LAN_UNAUTHORIZED' || /LAN_UNAUTHORIZED|Invalid pairing key/i.test(rawMsg)) {
+                setError(t.errLanUnauthorized);
+            } else if (code === 'LAN_TIMEOUT' || /LAN_TIMEOUT|timed out/i.test(rawMsg)) {
+                setError(t.errLanTimeout);
+            } else if (
+                code === 'LAN_OFFLINE' ||
+                /LAN_OFFLINE|ECONNREFUSED|EHOSTUNREACH|ENOTFOUND|LAN client is not connected/i.test(rawMsg)
+            ) {
+                setError(t.errLanOffline);
+            } else {
+                setError(rawMsg || t.pinWrongError);
             }
         } finally {
             setBusy(false);

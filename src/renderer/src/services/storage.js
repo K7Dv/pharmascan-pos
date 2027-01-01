@@ -38,6 +38,7 @@ export const StorageAdapter = {
             settings: { ...DEFAULT_SETTINGS, ...(data.settings || {}) },
             isDemoData: Boolean(data.isDemoData),
             ownerAuth: data.ownerAuth || null,
+            stateRev: typeof data.stateRev === 'number' ? data.stateRev : 0,
         };
     },
 };

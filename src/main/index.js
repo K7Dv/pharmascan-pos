@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, session, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, session, shell } from 'electron';
 import {
   createBackup,
   DEFAULT_MAX_BACKUPS,
@@ -155,13 +155,34 @@ function getLanConfigPayload(includeKey) {
   };
 }
 
+function makeLanOfflineError() {
+  const err = new Error('LAN client is not connected');
+  err.code = 'LAN_OFFLINE';
+  return err;
+}
+
+async function createBestEffortSafetyBackup(prefix) {
+  if (!dbController || isClientMode() || !dbController.isOwnerUnlocked()) return;
+  try {
+    const db = dbController.getDb();
+    const productCount = Number(db.prepare('SELECT COUNT(*) AS cnt FROM products').get()?.cnt || 0);
+    const salesCount = Number(db.prepare('SELECT COUNT(*) AS cnt FROM sales').get()?.cnt || 0);
+    if (productCount === 0 && salesCount === 0) return;
+    await createBackup(db, getBackupDir(), {
+      prefix,
+      includeTime: true,
+      maxKeep: DEFAULT_MAX_BACKUPS,
+    });
+  } catch (err) {
+    console.warn(`[PharmaScan] Pre-action safety backup (${prefix}) failed:`, err);
+  }
+}
+
 async function callDb(method, args = []) {
   let res;
   if (isClientMode()) {
     if (!lanClient) {
-      const err = new Error('LAN client is not connected');
-      err.code = 'LAN_OFFLINE';
-      throw err;
+      throw makeLanOfflineError();
     }
     res = await lanClient.callRpc(method, args);
   } else {
@@ -185,6 +206,9 @@ async function callDb(method, args = []) {
 
 async function getCurrentOwnerAuthStatus() {
   if (isClientMode()) {
+    if (!lanClient) {
+      throw makeLanOfflineError();
+    }
     return await lanClient.callRpc('getOwnerAuthStatus', []);
   }
   return dbController.getOwnerAuthStatus();
@@ -307,22 +331,27 @@ async function applyLanMode() {
       dbController = createDatabaseController({ dbPath: getDbPath(), isPackaged: app.isPackaged });
       dbController.open();
     }
-    localStateUnsub = dbController.onStateChange((ev) => {
-      sendToRenderer('pharma:lan:stateChanged', { type: 'state', ...ev });
-    });
-
     if (cfg.lanMode === 'host') {
+      localStateUnsub = dbController.onStateChange((ev) => {
+        sendToRenderer('pharma:lan:stateChanged', { type: 'state', ...ev });
+      });
       lanServer = createLanServer({
         dbController,
         getPairingKey: () => machineConfigStore.get().pairingKey,
         host: '0.0.0.0',
         port: cfg.lanPort,
+        onClientsChange: () => {
+          sendToRenderer('pharma:lan:statusChanged', getLanStatusPayload());
+        },
       });
       try {
         await lanServer.start();
       } catch (err) {
         console.error('[PharmaScan] Failed to start LAN server:', err);
-        lanServerError = err?.message || 'Impossible de démarrer le serveur LAN';
+        lanServerError =
+          err?.code === 'EADDRINUSE'
+            ? `Le port ${cfg.lanPort} est déjà utilisé par une autre application. Choisissez un autre port dans Paramètres Réseau.`
+            : err?.message || 'Impossible de démarrer le serveur LAN';
       }
     }
 
@@ -392,6 +421,7 @@ function registerIpcHandlers() {
     const { sharedPatch, localPatch } = splitSharedAndLocal(settings);
     const currentStation = machineConfigStore.get().stationSettings;
 
+    const anyLocalChanged = Object.keys(localPatch).some((k) => localPatch[k] !== currentStation[k]);
     let lockedLocalChanged = false;
     for (const key of LOCKED_STATION_KEYS) {
       if (key in localPatch && localPatch[key] !== currentStation[key]) {
@@ -414,6 +444,14 @@ function registerIpcHandlers() {
       }
     }
 
+    // Client opened Settings offline before first sync: persist unlocked local changes only
+    if (isClientMode() && lastSharedSettings === null && anyLocalChanged && !lockedLocalChanged) {
+      machineConfigStore.update({ stationSettings: localPatch });
+      return {
+        ...machineConfigStore.get().stationSettings,
+      };
+    }
+
     if (lockedLocalChanged && !sharedChanged) {
       const ownerAuth = await getCurrentOwnerAuthStatus();
       if (ownerAuth?.hasPin && !ownerAuth.unlocked) {
@@ -427,6 +465,9 @@ function registerIpcHandlers() {
     }
 
     if (sharedChanged) {
+      if (isClientMode() && !lanClient) {
+        throw makeLanOfflineError();
+      }
       const dbRes = isClientMode()
         ? await lanClient.callRpc('saveSettings', [sharedPatch])
         : dbController.saveSettings(sharedPatch);
@@ -463,12 +504,16 @@ function registerIpcHandlers() {
   ipcMain.handle('pharma:meta:setDemo', async (_e, isDemoData) => ({
     isDemoData: await callDb('setDemoFlag', [isDemoData]),
   }));
-  ipcMain.handle('pharma:meta:resetDemo', () =>
-    isClientMode() ? hostOnlyFailure() : overlayLocalSettings(dbController.resetDemoData())
-  );
-  ipcMain.handle('pharma:meta:clearAll', () =>
-    isClientMode() ? hostOnlyFailure() : overlayLocalSettings(dbController.clearAllData())
-  );
+  ipcMain.handle('pharma:meta:resetDemo', async () => {
+    if (isClientMode()) return hostOnlyFailure();
+    await createBestEffortSafetyBackup('pharmascan-pre-reset');
+    return overlayLocalSettings(dbController.resetDemoData());
+  });
+  ipcMain.handle('pharma:meta:clearAll', async () => {
+    if (isClientMode()) return hostOnlyFailure();
+    await createBestEffortSafetyBackup('pharmascan-pre-clear');
+    return overlayLocalSettings(dbController.clearAllData());
+  });
 
   ipcMain.handle('pharma:backup:dir', () => (isClientMode() ? '' : getBackupDir()));
   ipcMain.handle('pharma:backup:list', () => (isClientMode() ? [] : listBackups(getBackupDir())));
@@ -502,9 +547,11 @@ function registerIpcHandlers() {
       maxKeep: DEFAULT_MAX_BACKUPS,
     });
   });
-  ipcMain.handle('pharma:backup:restoreJson', (_e, snapshot) =>
-    isClientMode() ? hostOnlyFailure() : overlayLocalSettings(dbController.restoreJsonState(snapshot))
-  );
+  ipcMain.handle('pharma:backup:restoreJson', async (_e, snapshot) => {
+    if (isClientMode()) return hostOnlyFailure();
+    await createBestEffortSafetyBackup('pharmascan-pre-restore-json');
+    return overlayLocalSettings(dbController.restoreJsonState(snapshot));
+  });
   ipcMain.handle('pharma:db:stats', () => callDb('getDatabaseStats', []));
   ipcMain.handle('pharma:db:prune', async (_e, options = {}) => {
     if (isClientMode()) return hostOnlyFailure();
@@ -555,12 +602,12 @@ function registerIpcHandlers() {
       const backupDir = getBackupDir();
       fs.mkdirSync(backupDir, { recursive: true });
       const selection = await dialog.showOpenDialog(mainWindow, {
-        title: 'Restore PharmaScan SQLite Backup',
+        title: 'Restaurer une sauvegarde SQLite PharmaScan',
         defaultPath: backupDir,
         properties: ['openFile'],
         filters: [
-          { name: 'SQLite Database', extensions: ['db', 'sqlite', 'sqlite3'] },
-          { name: 'All Files', extensions: ['*'] },
+          { name: 'Base de données SQLite', extensions: ['db', 'sqlite', 'sqlite3'] },
+          { name: 'Tous les fichiers', extensions: ['*'] },
         ],
       });
       if (selection.canceled || !selection.filePaths[0]) {
@@ -583,6 +630,11 @@ function registerIpcHandlers() {
       dbController.notifyStateChange('restore');
     }
     return overlayLocalSettings(res);
+  });
+
+  ipcMain.handle('pharma:clipboard:write', (_e, text) => {
+    clipboard.writeText(String(text ?? ''));
+    return { ok: true };
   });
 
   // LAN Management IPC Handlers

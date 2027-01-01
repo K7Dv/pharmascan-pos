@@ -139,6 +139,7 @@ export default function App() {
     const [lanConfig, setLanConfig] = useState(null);
     const [lanStatus, setLanStatus] = useState(null);
     const lastStateRevRef = useRef(0);
+    const lanStatusSeqRef = useRef(0);
     const syncTimerRef = useRef(null);
     const syncInFlightRef = useRef(false);
     const syncPendingReasonRef = useRef(null);
@@ -196,6 +197,7 @@ export default function App() {
     const [selectedProfileId, setSelectedProfileId] = useState('');
     const [updateExistingNames, setUpdateExistingNames] = useState(false);
     const [addStockOnImport, setAddStockOnImport] = useState(false);
+    const [importBusy, setImportBusy] = useState(false);
     const [dryRunSummary, setDryRunSummary] = useState(null);
     const previewReqIdRef = useRef(0);
 
@@ -279,6 +281,7 @@ export default function App() {
     }, []);
 
     const refreshLanMetadata = useCallback(async () => {
+        const seq = lanStatusSeqRef.current;
         try {
             const api = getPharmaApi();
             const [cfg, st] = await Promise.all([
@@ -293,7 +296,7 @@ export default function App() {
                     : cfg?.status && typeof cfg.status === 'object'
                       ? cfg.status
                       : null;
-            if (nextStatus) {
+            if (nextStatus && seq === lanStatusSeqRef.current) {
                 setLanStatus(nextStatus);
                 if (prevLanStateRef.current === null && typeof nextStatus.state === 'string') {
                     prevLanStateRef.current = nextStatus.state;
@@ -392,6 +395,7 @@ export default function App() {
         }
         const unsubStatus = api.onLanStatusChanged?.((nextStatus) => {
             if (!nextStatus || typeof nextStatus !== 'object') return;
+            lanStatusSeqRef.current += 1;
             const prevState = prevLanStateRef.current;
             prevLanStateRef.current = nextStatus.state ?? null;
             setLanStatus(nextStatus);
@@ -429,6 +433,20 @@ export default function App() {
         if (!isHydrated) return;
         refreshLanMetadata();
     }, [isHydrated, ownerAuth.unlocked, refreshLanMetadata]);
+
+    // Refresh live LAN IPs and metadata whenever opening Settings
+    useEffect(() => {
+        if (isHydrated && activeView === 'settings') {
+            refreshLanMetadata();
+        }
+    }, [isHydrated, activeView, refreshLanMetadata]);
+
+    // Reset counter focus/dropdown flags when switching views
+    useEffect(() => {
+        setInputFocused(false);
+        setShowDropdown(false);
+        setShowInlineTag(false);
+    }, [activeView]);
 
     // Refresh Today's Summary when returning to Scan Counter after midnight rollover
     useEffect(() => {
@@ -860,6 +878,9 @@ export default function App() {
                         if (Array.isArray(res?.scanHistory)) {
                             setScanHistory(res.scanHistory);
                         }
+                        if (typeof res?.state?.stateRev === 'number' && res.state.stateRev > lastStateRevRef.current) {
+                            lastStateRevRef.current = res.state.stateRev;
+                        }
                     })
                     .catch((err) => {
                         console.error('Failed to record scan history:', err);
@@ -949,6 +970,9 @@ export default function App() {
             }
 
             if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                if (e.key === ' ' && scanBufferRef.current.length > 0) {
+                    e.preventDefault();
+                }
                 scanBufferRef.current += settings.azertyFix ? translateAzertyKey(e.key) : e.key;
             }
         };
@@ -1049,7 +1073,7 @@ export default function App() {
                 if (res.state) applyDatabaseState(res.state);
             } catch (err) {
                 console.error('Failed to adjust batch qty:', err);
-                showToast(err?.message || t.errUpdateBatchQty, 'error');
+                showToast(formatApiErrorMessage(err, t.errUpdateBatchQty), 'error');
             }
         });
     };
@@ -1070,7 +1094,7 @@ export default function App() {
                 if (res.state) applyDatabaseState(res.state);
             } catch (err) {
                 console.error('Failed to adjust product stock:', err);
-                showToast(err?.message || t.errUpdateStock, 'error');
+                showToast(formatApiErrorMessage(err, t.errUpdateStock), 'error');
             }
         });
     };
@@ -1103,7 +1127,7 @@ export default function App() {
                 if (res.state) applyDatabaseState(res.state);
             } catch (err) {
                 console.error('Failed to add tag:', err);
-                showToast(err?.message || t.errAddTag, 'error');
+                showToast(formatApiErrorMessage(err, t.errAddTag), 'error');
             }
         });
     };
@@ -1131,7 +1155,7 @@ export default function App() {
                 if (res.state) applyDatabaseState(res.state);
             } catch (err) {
                 console.error('Failed to remove tag:', err);
-                showToast(err?.message || t.errRemoveTag, 'error');
+                showToast(formatApiErrorMessage(err, t.errRemoveTag), 'error');
             }
         });
     };
@@ -1191,6 +1215,13 @@ export default function App() {
             }
             if (!res?.ok) {
                 if (res?.state) applyDatabaseState(res.state);
+                if (res?.errorCode === 'DUPLICATE_CODE') {
+                    showToast(
+                        t.errDuplicateCode.replace('{name}', res?.existingProduct?.name || formData.code),
+                        'error'
+                    );
+                    return;
+                }
                 showToast(res?.message || t.errSaveProduct, 'error');
                 return;
             }
@@ -1202,7 +1233,7 @@ export default function App() {
             showToast(t.toastProductAdded.replace('{name}', newProduct.name));
         } catch (err) {
             console.error('Quick-add save failed:', err);
-            showToast(err?.message || t.errSaveProduct, 'error');
+            showToast(formatApiErrorMessage(err, t.errSaveProduct), 'error');
         }
     };
 
@@ -1243,7 +1274,7 @@ export default function App() {
             showToast(t.toastProductUpdated.replace('{name}', updated.name));
         } catch (err) {
             console.error('Edit product save failed:', err);
-            showToast(err?.message || t.errUpdateProduct, 'error');
+            showToast(formatApiErrorMessage(err, t.errUpdateProduct), 'error');
         }
     };
 
@@ -1278,7 +1309,7 @@ export default function App() {
             showToast(t.toastBatchAdded.replace('{name}', product.name));
         } catch (err) {
             console.error('Add batch failed:', err);
-            showToast(err?.message || t.errAddBatch, 'error');
+            showToast(formatApiErrorMessage(err, t.errAddBatch), 'error');
         }
     };
 
@@ -1309,7 +1340,7 @@ export default function App() {
                         showToast(t.toastProductDeleted.replace('{name}', prod.name), 'info');
                     } catch (err) {
                         console.error('Delete product failed:', err);
-                        showToast(err?.message || t.errDeleteProduct, 'error');
+                        showToast(formatApiErrorMessage(err, t.errDeleteProduct), 'error');
                     }
                 },
             });
@@ -1359,7 +1390,7 @@ export default function App() {
                         handleOwnerLockedResponse(freshAuth ? { ownerAuth: freshAuth } : undefined);
                         return;
                     }
-                    showToast(t.errSaveProfile, 'error');
+                    showToast(formatApiErrorMessage(saveError, t.errSaveProfile), 'error');
                     return;
                 }
                 lastSavedRef.current.providerMappings = nextMappings;
@@ -1369,7 +1400,7 @@ export default function App() {
                 showToast(t.toastProfileSaved);
             });
         },
-        [providerMappings, requireOwner, handleOwnerLockedResponse, showToast, t.errSaveProfile, t.toastProfileSaved]
+        [formatApiErrorMessage, providerMappings, requireOwner, handleOwnerLockedResponse, showToast, t.errSaveProfile, t.toastProfileSaved]
     );
 
     const handleDeleteProviderProfile = useCallback(
@@ -1403,7 +1434,7 @@ export default function App() {
                                 handleOwnerLockedResponse(freshAuth ? { ownerAuth: freshAuth } : undefined);
                                 return;
                             }
-                            showToast(t.errDeleteProfile, 'error');
+                            showToast(formatApiErrorMessage(saveError, t.errDeleteProfile), 'error');
                             return;
                         }
                         lastSavedRef.current.providerMappings = nextMappings;
@@ -1415,6 +1446,7 @@ export default function App() {
             });
         },
         [
+            formatApiErrorMessage,
             providerMappings,
             requireOwner,
             handleOwnerLockedResponse,
@@ -1485,6 +1517,7 @@ export default function App() {
         setExcelBuffer(null);
         setCsvData({ ...parsed, sheetNames: [], activeSheet: '', rawCells: null });
         setCsvRawName(fileName);
+        setSelectedProfileId('');
         setAddStockOnImport(false);
         autoMapHeaders(parsed.headers);
     };
@@ -1499,6 +1532,7 @@ export default function App() {
                 setExcelBuffer(buffer);
                 setCsvData(parsed);
                 setCsvRawName(file.name);
+                setSelectedProfileId('');
                 setAddStockOnImport(false);
                 autoMapHeaders(parsed.headers);
             } else {
@@ -1619,7 +1653,8 @@ export default function App() {
     }, [csvData, colMapping, products, buildImportPayloadRows]);
 
     const executeCsvImport = async () => {
-        if (!dryRunSummary || !csvData) return;
+        if (!dryRunSummary || !csvData || importBusy) return;
+        setImportBusy(true);
         const rows = buildImportPayloadRows();
         try {
             const res = await getPharmaApi().importProductsUpsert(rows, {
@@ -1637,7 +1672,9 @@ export default function App() {
             }
         } catch (err) {
             console.error('Supplier import failed:', err);
-            showToast(err?.message || t.errImportFailed, 'error');
+            showToast(formatApiErrorMessage(err, t.errImportFailed), 'error');
+        } finally {
+            setImportBusy(false);
         }
     };
 
@@ -1895,14 +1932,14 @@ export default function App() {
             } catch (err) {
                 if (reqId !== reportsReqIdRef.current || isOwnerLockedRef.current) return;
                 console.error('Failed to load reports:', err);
-                showToast(err?.message || t.errLoadReports, 'error');
+                showToast(formatApiErrorMessage(err, t.errLoadReports), 'error');
             } finally {
                 if (reqId === reportsReqIdRef.current) {
                     setReportLoading(false);
                 }
             }
         },
-        [reportMonths, handleOwnerLockedResponse, showToast, t.errLoadReports]
+        [formatApiErrorMessage, reportMonths, handleOwnerLockedResponse, showToast, t.errLoadReports]
     );
 
     useEffect(() => {
@@ -1960,6 +1997,7 @@ export default function App() {
                     return res;
                 }
                 const prevMode = lanConfig?.lanMode;
+                lanStatusSeqRef.current += 1;
                 if (res.config) setLanConfig(res.config);
                 if (res.status) setLanStatus(res.status);
                 lastStateRevRef.current = 0;
@@ -1972,6 +2010,15 @@ export default function App() {
                     setCashGiven('');
                     setActiveProductId(null);
                     setLastParsedScan(null);
+                    setReportData(null);
+                    setDbStats(null);
+                    setTodaySummary({
+                        date: getLocalDateStamp(),
+                        saleCount: 0,
+                        totalUnits: 0,
+                        totalRevenue: 0,
+                        sales: [],
+                    });
                 }
                 showToast(t.lanSavedToast);
                 try {
@@ -2072,6 +2119,7 @@ export default function App() {
     }, []);
 
     const handleReconnectLan = useCallback(async () => {
+        lanStatusSeqRef.current += 1;
         try {
             const nextStatus = await getPharmaApi().reconnectLan?.();
             if (nextStatus && typeof nextStatus === 'object') {
@@ -2546,6 +2594,7 @@ export default function App() {
                             handleImportFile={handleImportFile}
                             handleSheetChange={handleSheetChange}
                             executeCsvImport={executeCsvImport}
+                            importBusy={importBusy}
                             showToast={showToast}
                             isOwnerLocked={isOwnerLocked}
                             onRequestUnlock={() => setPinModalOpen(true)}
@@ -2596,6 +2645,7 @@ export default function App() {
                             lanConfig={lanConfig}
                             lanStatus={lanStatus}
                             isClientMode={isClientMode}
+                            isLanOffline={isLanOffline}
                             onUpdateLanConfig={handleUpdateLanConfig}
                             onRegeneratePairingKey={handleRegeneratePairingKey}
                             onTestLanConnection={handleTestLanConnection}

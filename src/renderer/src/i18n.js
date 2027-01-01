@@ -361,6 +361,9 @@ export const I18N = {
         errLanUnauthorized: 'Clé d\'appairage invalide — vérifiez les paramètres réseau',
         errLanTimeout: 'Délai d\'attente réseau dépassé',
         errHostOnly: 'Cette action est réservée au PC Principal',
+        errDuplicateCode: 'Un produit avec ce code existe déjà : {name}',
+        importingBtn: 'Importation…',
+        lanPinOfflineHint: 'Connexion au PC Principal requise pour consulter ou modifier le code PIN.',
     },
 };
 

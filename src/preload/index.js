@@ -71,6 +71,9 @@ contextBridge.exposeInMainWorld('pharmaAPI', {
   getDatabaseStats: () => ipcRenderer.invoke('pharma:db:stats'),
   pruneOldRecords: (options) => ipcRenderer.invoke('pharma:db:prune', options || {}),
 
+  // Clipboard
+  copyToClipboard: (text) => ipcRenderer.invoke('pharma:clipboard:write', text),
+
   // LAN Host / Client Mode
   getLanConfig: () => ipcRenderer.invoke('pharma:lan:getConfig'),
   getLanStatus: () => ipcRenderer.invoke('pharma:lan:getStatus'),

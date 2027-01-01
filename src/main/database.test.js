@@ -1990,4 +1990,76 @@ describe('node:sqlite database controller', () => {
       expect(events).toHaveLength(frozenLen);
     });
   });
+
+  describe('Phase 9A-Fix duplicate barcode guard', () => {
+    it('rejects creating a new product with a duplicate exact or EAN-13/GTIN-14 barcode without altering stateRev', () => {
+      controller = createDatabaseController({ dbPath, isPackaged: true });
+      controller.open();
+
+      const first = controller.saveProductAtomic(
+        {
+          id: 'p-orig',
+          code: '3401395376706',
+          name: 'Bioderma Sensibio',
+          providerPrice: 2500,
+          stock: 4,
+        },
+        { logPurchase: false }
+      );
+      expect(first.ok).toBe(true);
+      const revBefore = controller.getStateRev();
+
+      // Exact duplicate (different id)
+      const exactDup = controller.saveProductAtomic(
+        {
+          id: 'p-dup-exact',
+          code: '3401395376706',
+          name: 'Duplicate Exact',
+          providerPrice: 1000,
+          stock: 2,
+        },
+        { logPurchase: false }
+      );
+      expect(exactDup.ok).toBe(false);
+      expect(exactDup.errorCode).toBe('DUPLICATE_CODE');
+      expect(exactDup.existingProduct).toEqual({
+        id: 'p-orig',
+        name: 'Bioderma Sensibio',
+        code: '3401395376706',
+      });
+
+      // EAN-13 vs GTIN-14 (leading zero) duplicate
+      const gtinDup = controller.saveProductAtomic(
+        {
+          id: 'p-dup-gtin14',
+          code: '03401395376706',
+          name: 'Duplicate GTIN14',
+          providerPrice: 1000,
+          stock: 2,
+        },
+        { logPurchase: false }
+      );
+      expect(gtinDup.ok).toBe(false);
+      expect(gtinDup.errorCode).toBe('DUPLICATE_CODE');
+      expect(gtinDup.existingProduct.id).toBe('p-orig');
+
+      expect(controller.listProducts()).toHaveLength(1);
+      expect(controller.getStateRev()).toBe(revBefore);
+
+      // Updating the existing product with its own id and code still succeeds
+      const editOk = controller.saveProductAtomic(
+        {
+          id: 'p-orig',
+          code: '3401395376706',
+          name: 'Bioderma Sensibio Updated',
+          providerPrice: 2600,
+          stock: 4,
+        },
+        { logPurchase: false }
+      );
+      expect(editOk.ok).toBe(true);
+      expect(controller.listProducts()).toHaveLength(1);
+      expect(controller.listProducts()[0].name).toBe('Bioderma Sensibio Updated');
+    });
+  });
 });

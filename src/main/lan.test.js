@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -248,5 +249,79 @@ describe('LAN Host Server & Client (zero-dependency HTTP + SSE)', () => {
 
     dbController.notifyStateChange('post-restart');
     await waitFor(() => events.some((e) => e.type === 'state' && e.reason === 'post-restart'));
+  });
+
+  it('fires onClientsChange on SSE connect/stop and triggers reconnecting on silent heartbeat timeout', async () => {
+    const clientCounts = [];
+    const trackedServer = createLanServer({
+      dbController,
+      getPairingKey: () => PAIRING_KEY,
+      host: '127.0.0.1',
+      port: 0,
+      onClientsChange: (count) => clientCounts.push(count),
+    });
+
+    const silentSockets = new Set();
+    const silentMock = http.createServer((req, res) => {
+      silentSockets.add(res);
+      res.on('close', () => silentSockets.delete(res));
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+      });
+      res.flushHeaders?.();
+      res.write('event: ready\ndata: {"rev":1}\n\n');
+      // Intentionally silent — no heartbeat pings
+    });
+
+    try {
+      const info = await trackedServer.start({ host: '127.0.0.1', port: 0 });
+      const trackedClient = makeClient({ port: info.port, clientId: 'pc-count' });
+      trackedClient.startEvents();
+      await waitFor(() => clientCounts.includes(1));
+
+      trackedClient.stop();
+      await waitFor(() => clientCounts[clientCounts.length - 1] === 0);
+
+      // Verify stop() also notifies 0 when a client is connected
+      trackedClient.startEvents();
+      await waitFor(() => trackedServer.getInfo().connectedClients === 1);
+      await trackedServer.stop();
+      expect(clientCounts[clientCounts.length - 1]).toBe(0);
+
+      // Verify sseIdleTimeoutMs detects a dead/silent SSE stream and transitions to 'reconnecting'
+      await new Promise((resolve) => silentMock.listen(0, '127.0.0.1', resolve));
+      const mockPort = silentMock.address().port;
+      const statuses = [];
+      const idleClient = createLanClient({
+        getConfig: () => ({
+          hostAddress: '127.0.0.1',
+          lanPort: mockPort,
+          pairingKey: PAIRING_KEY,
+          clientId: 'pc-idle',
+        }),
+        reconnectDelayMs: 500,
+        sseIdleTimeoutMs: 120,
+        onStatusChange: (s) => statuses.push(s.state),
+      });
+      clients.push(idleClient);
+      idleClient.startEvents();
+
+      await waitFor(() => statuses.includes('connected'));
+      await waitFor(() => statuses.includes('reconnecting'), 2000);
+      idleClient.stop();
+    } finally {
+      await trackedServer.stop();
+      for (const s of silentSockets) {
+        try {
+          s.destroy();
+        } catch {
+          // Ignore teardown
+        }
+      }
+      silentMock.closeAllConnections?.();
+      await new Promise((resolve) => silentMock.close(() => resolve()));
+    }
   });
 });
