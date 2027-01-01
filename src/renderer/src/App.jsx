@@ -1947,6 +1947,141 @@ export default function App() {
         });
     };
 
+    const runUpdateLanConfig = useCallback(
+        async (patch) => {
+            try {
+                const res = await getPharmaApi().updateLanConfig(patch);
+                if (res?.errorCode === 'OWNER_LOCKED') {
+                    handleOwnerLockedResponse(res);
+                    return res;
+                }
+                if (!res?.ok) {
+                    showToast(formatApiErrorMessage(res, t.lanSaveError), 'error');
+                    return res;
+                }
+                const prevMode = lanConfig?.lanMode;
+                if (res.config) setLanConfig(res.config);
+                if (res.status) setLanStatus(res.status);
+                lastStateRevRef.current = 0;
+                prevLanStateRef.current = res.status?.state ?? null;
+                if (
+                    (patch?.lanMode && patch.lanMode !== prevMode) ||
+                    patch?.hostAddress !== undefined
+                ) {
+                    setBasket([]);
+                    setCashGiven('');
+                    setActiveProductId(null);
+                    setLastParsedScan(null);
+                }
+                showToast(t.lanSavedToast);
+                try {
+                    const dir = await getPharmaApi().getBackupDir();
+                    setBackupDir(dir || '');
+                } catch {
+                    setBackupDir('');
+                }
+                try {
+                    const data = await getPharmaApi().getAllState();
+                    applyDatabaseState(data);
+                    refreshTodaySummary();
+                } catch {
+                    // Offline banner handles disconnected client cleanly without leaving Settings
+                }
+                return res;
+            } catch (err) {
+                console.error('Update LAN config failed:', err);
+                showToast(formatApiErrorMessage(err, t.lanSaveError), 'error');
+                return { ok: false, errorCode: err?.code, message: err?.message };
+            }
+        },
+        [
+            applyDatabaseState,
+            formatApiErrorMessage,
+            handleOwnerLockedResponse,
+            lanConfig?.lanMode,
+            refreshTodaySummary,
+            showToast,
+            t.lanSaveError,
+            t.lanSavedToast,
+        ]
+    );
+
+    const handleUpdateLanConfig = useCallback(
+        async (patch) => {
+            const allowOfflineRecovery = isClientMode && isLanOffline;
+            if (isOwnerLocked && !allowOfflineRecovery) {
+                requireOwner(() => {
+                    runUpdateLanConfig(patch);
+                });
+                return { ok: false, errorCode: 'OWNER_LOCKED' };
+            }
+            return await runUpdateLanConfig(patch);
+        },
+        [isClientMode, isLanOffline, isOwnerLocked, requireOwner, runUpdateLanConfig]
+    );
+
+    const handleRegeneratePairingKey = useCallback(() => {
+        requireOwner(() => {
+            setConfirmDialog({
+                title: t.lanRegenerateConfirmTitle,
+                message: t.lanRegenerateConfirmMsg,
+                danger: true,
+                onConfirm: async () => {
+                    setConfirmDialog(null);
+                    try {
+                        const res = await getPharmaApi().regeneratePairingKey();
+                        if (res?.errorCode === 'OWNER_LOCKED') {
+                            handleOwnerLockedResponse(res);
+                            return;
+                        }
+                        if (!res?.ok) {
+                            showToast(formatApiErrorMessage(res, t.lanSaveError), 'error');
+                            return;
+                        }
+                        if (res.config) setLanConfig(res.config);
+                        if (res.status) setLanStatus(res.status);
+                        showToast(t.lanKeyRegeneratedToast);
+                    } catch (err) {
+                        console.error('Regenerate pairing key failed:', err);
+                        showToast(formatApiErrorMessage(err, t.lanSaveError), 'error');
+                    }
+                },
+            });
+        });
+    }, [
+        formatApiErrorMessage,
+        handleOwnerLockedResponse,
+        requireOwner,
+        showToast,
+        t.lanKeyRegeneratedToast,
+        t.lanRegenerateConfirmMsg,
+        t.lanRegenerateConfirmTitle,
+        t.lanSaveError,
+    ]);
+
+    const handleTestLanConnection = useCallback(async (payload) => {
+        try {
+            return await getPharmaApi().testLanConnection(payload);
+        } catch (err) {
+            return {
+                ok: false,
+                errorCode: err?.code,
+                message: err?.message,
+            };
+        }
+    }, []);
+
+    const handleReconnectLan = useCallback(async () => {
+        try {
+            const nextStatus = await getPharmaApi().reconnectLan?.();
+            if (nextStatus && typeof nextStatus === 'object') {
+                setLanStatus(nextStatus);
+            }
+        } catch {
+            // Ignore when unavailable
+        }
+    }, []);
+
     const navItems = [
         { id: 'scan', label: t.navScan, icon: ScanBarcode },
         { id: 'inventory', label: t.navInventory, icon: Package },
@@ -2241,13 +2376,7 @@ export default function App() {
                                 {showClientAlertBanner && (
                                     <button
                                         type="button"
-                                        onClick={() => {
-                                            try {
-                                                Promise.resolve(getPharmaApi().reconnectLan?.()).catch(() => {});
-                                            } catch {
-                                                // Ignore when unavailable
-                                            }
-                                        }}
+                                        onClick={handleReconnectLan}
                                         className="px-3 py-1.5 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
                                     >
                                         <RefreshCw className="w-3.5 h-3.5" />
@@ -2464,6 +2593,13 @@ export default function App() {
                             onRequestResetDemo={handleRequestResetDemo}
                             onRequestClearAll={handleRequestClearAll}
                             showToast={showToast}
+                            lanConfig={lanConfig}
+                            lanStatus={lanStatus}
+                            isClientMode={isClientMode}
+                            onUpdateLanConfig={handleUpdateLanConfig}
+                            onRegeneratePairingKey={handleRegeneratePairingKey}
+                            onTestLanConnection={handleTestLanConnection}
+                            onReconnectLan={handleReconnectLan}
                         />
                     )}
                 </main>
