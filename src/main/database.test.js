@@ -1806,4 +1806,188 @@ describe('node:sqlite database controller', () => {
       expect(() => controller.saveProviderMappings([])).toThrow(/OWNER_LOCKED/);
     });
   });
+
+  describe('Phase 8A-2 per-client Owner PIN sessions and stateRev', () => {
+    it('isolates Owner PIN unlock state per clientId across runAsClient and getAllState()', () => {
+      controller = createDatabaseController({ dbPath, isPackaged: true });
+      controller.open();
+
+      controller.setOwnerPin({ newPin: '2468' });
+      controller.lockOwnerSession();
+
+      expect(controller.unlockOwnerSession('2468', Date.now(), 'pc-1').ok).toBe(true);
+
+      const pc1Res = controller.runAsClient('pc-1', () =>
+        controller.saveProductAtomic(
+          { id: 'p-pc1', code: '6130008000001', name: 'PC1 Med', providerPrice: 100, stock: 5 },
+          { logPurchase: false }
+        )
+      );
+      expect(pc1Res.ok).toBe(true);
+      expect(pc1Res.state.ownerAuth.unlocked).toBe(true);
+
+      const pc2Res = controller.runAsClient('pc-2', () =>
+        controller.saveProductAtomic(
+          { id: 'p-pc2', code: '6130008000002', name: 'PC2 Med', providerPrice: 100, stock: 5 },
+          { logPurchase: false }
+        )
+      );
+      expect(pc2Res.ok).toBe(false);
+      expect(pc2Res.errorCode).toBe('OWNER_LOCKED');
+      expect(pc2Res.ownerAuth.unlocked).toBe(false);
+      expect(pc2Res.state.ownerAuth.unlocked).toBe(false);
+
+      expect(controller.runAsClient('pc-1', () => controller.getAllState().ownerAuth.unlocked)).toBe(true);
+      expect(controller.runAsClient('pc-2', () => controller.getAllState().ownerAuth.unlocked)).toBe(false);
+    });
+
+    it('tracks failed PIN attempts and 30s lockout strictly per clientId', () => {
+      controller = createDatabaseController({ dbPath, isPackaged: true });
+      controller.open();
+
+      const t0 = Date.now();
+      controller.setOwnerPin({ newPin: '1357' }, t0);
+      controller.lockOwnerSession(t0);
+
+      for (let i = 0; i < 4; i++) {
+        expect(controller.unlockOwnerSession('0000', t0, 'pc-2').errorCode).toBe('INVALID_PIN');
+      }
+      const fifth = controller.unlockOwnerSession('0000', t0, 'pc-2');
+      expect(fifth.errorCode).toBe('PIN_LOCKED_OUT');
+      expect(fifth.retryAfterSec).toBe(30);
+
+      // pc-1 is completely unaffected and unlocks immediately
+      const pc1 = controller.unlockOwnerSession('1357', t0, 'pc-1');
+      expect(pc1.ok).toBe(true);
+      expect(pc1.ownerAuth.unlocked).toBe(true);
+      expect(controller.getOwnerAuthStatus(t0, 'pc-2').lockoutRemainingSec).toBe(30);
+    });
+
+    it('maintains independent auto-lock timers per clientId', () => {
+      controller = createDatabaseController({ dbPath, isPackaged: true });
+      controller.open();
+
+      const t0 = Date.now();
+      controller.setOwnerPin({ newPin: '9753' }, t0);
+      controller.setOwnerAutoLockMinutes(5, t0);
+      controller.lockOwnerSession(t0);
+
+      controller.unlockOwnerSession('9753', t0, 'pc-1');
+      controller.unlockOwnerSession('9753', t0, 'pc-2');
+
+      // pc-2 stays active at +3 minutes; pc-1 stays idle
+      controller.touchOwnerActivity(t0 + 3 * 60_000, 'pc-2');
+
+      // At +5 minutes: pc-1 auto-locks while pc-2 remains unlocked
+      expect(controller.isOwnerUnlocked(t0 + 5 * 60_000, 'pc-1')).toBe(false);
+      expect(controller.isOwnerUnlocked(t0 + 5 * 60_000, 'pc-2')).toBe(true);
+    });
+
+    it('revokes other clients on PIN change and isolates lockOwnerSession per clientId', () => {
+      controller = createDatabaseController({ dbPath, isPackaged: true });
+      controller.open();
+
+      const t0 = Date.now();
+      controller.setOwnerPin({ newPin: '1111' }, t0);
+      controller.unlockOwnerSession('1111', t0, 'pc-1');
+      controller.unlockOwnerSession('1111', t0, 'pc-2');
+
+      const changed = controller.setOwnerPin({ currentPin: '1111', newPin: '2222' }, t0 + 1000, 'pc-1');
+      expect(changed.ok).toBe(true);
+      expect(controller.isOwnerUnlocked(t0 + 1000, 'pc-1')).toBe(true);
+      expect(controller.isOwnerUnlocked(t0 + 1000, 'pc-2')).toBe(false);
+
+      // Re-unlock pc-2 with new PIN, then lock pc-1 only -> pc-2 stays unlocked
+      expect(controller.unlockOwnerSession('2222', t0 + 2000, 'pc-2').ok).toBe(true);
+      controller.lockOwnerSession(t0 + 3000, 'pc-1');
+      expect(controller.isOwnerUnlocked(t0 + 3000, 'pc-1')).toBe(false);
+      expect(controller.isOwnerUnlocked(t0 + 3000, 'pc-2')).toBe(true);
+    });
+
+    it('rejects async functions in runAsClient and restores activeClientId after errors', () => {
+      controller = createDatabaseController({ dbPath, isPackaged: true });
+      controller.open();
+
+      controller.setOwnerPin({ newPin: '4444' });
+      controller.lockOwnerSession();
+      controller.unlockOwnerSession('4444', Date.now(), 'local');
+
+      expect(() => controller.runAsClient('pc-async', async () => 42)).toThrow(
+        'runAsClient only supports synchronous functions'
+      );
+      expect(controller.getOwnerAuthStatus().unlocked).toBe(true);
+
+      expect(() =>
+        controller.runAsClient('pc-err', () => {
+          expect(controller.getOwnerAuthStatus().unlocked).toBe(false);
+          throw new Error('boom');
+        })
+      ).toThrow('boom');
+      // activeClientId must be restored to 'local'
+      expect(controller.getOwnerAuthStatus().unlocked).toBe(true);
+    });
+
+    it('increments stateRev monotonically, fires onStateChange only on commits, and skips rejected/locked writes', () => {
+      controller = createDatabaseController({ dbPath, isPackaged: true });
+      controller.open();
+
+      const events = [];
+      const unsub = controller.onStateChange((ev) => events.push(ev));
+      const rev0 = controller.getStateRev();
+
+      // Valid product save -> rev + 1
+      const pRes = controller.saveProductAtomic(
+        {
+          id: 'p-rev',
+          code: '6130008000099',
+          name: 'Rev Med',
+          providerPrice: 100,
+          stock: 5,
+          batches: [{ id: 'b-rev', lot: 'L1', expiry: '2028-01-01', qty: 5 }],
+        },
+        { logPurchase: false }
+      );
+      expect(pRes.ok).toBe(true);
+      expect(pRes.state.stateRev).toBe(rev0 + 1);
+
+      // Valid sale -> rev + 2
+      const sRes = controller.completeSale({ items: [{ productId: 'p-rev', qty: 2 }] });
+      expect(sRes.ok).toBe(true);
+      expect(sRes.state.stateRev).toBe(rev0 + 2);
+
+      // Valid batch adjust -> rev + 3
+      const bRes = controller.adjustBatchQtyAtomic('b-rev', 1);
+      expect(bRes.ok).toBe(true);
+      expect(bRes.state.stateRev).toBe(rev0 + 3);
+
+      // Rejected writes must NOT increment stateRev or emit events
+      const countAfterValid = events.length;
+      expect(controller.saveProductAtomic({ code: '', name: '' }).ok).toBe(false);
+      expect(controller.completeSale({ items: [{ productId: 'p-rev', qty: 99 }] }).ok).toBe(false);
+      expect(controller.getStateRev()).toBe(rev0 + 3);
+      expect(events).toHaveLength(countAfterValid);
+
+      // Locked write must NOT increment stateRev or emit events (setOwnerPin emits 'auth')
+      const pinRes = controller.setOwnerPin({ newPin: '8888' });
+      expect(pinRes.ok).toBe(true);
+      const revAfterPin = controller.getStateRev();
+      controller.lockOwnerSession();
+      const eventsBeforeLocked = events.length;
+      expect(controller.saveProductAtomic({ code: 'X', name: 'X', providerPrice: 1 }).errorCode).toBe('OWNER_LOCKED');
+      expect(controller.getStateRev()).toBe(revAfterPin);
+      expect(events).toHaveLength(eventsBeforeLocked);
+
+      // stateRev stays strictly monotonic across close() + open()
+      controller.close();
+      controller.open();
+      expect(controller.getStateRev()).toBe(revAfterPin);
+
+      // Unsubscribe stops further notifications
+      unsub();
+      const frozenLen = events.length;
+      controller.notifyStateChange('external');
+      expect(controller.getStateRev()).toBe(revAfterPin + 1);
+      expect(events).toHaveLength(frozenLen);
+    });
+  });
 });

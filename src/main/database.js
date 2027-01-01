@@ -611,15 +611,63 @@ function makeId(prefix) {
 }
 
 export function createDatabaseController({ dbPath, isPackaged = true }) {
+  const MAX_CLIENT_SESSIONS = 64;
+  const clientSessions = new Map();
+  let activeClientId = 'local';
+  let stateRev = 0;
+  const stateListeners = new Set();
   let db = null;
-  let ownerUnlocked = false;
-  let lastOwnerActivityAt = 0;
-  let failedPinAttempts = 0;
-  let pinLockoutUntil = 0;
+
+  function normalizeClientId(clientId) {
+    return typeof clientId === 'string' && clientId.trim() ? clientId.trim() : 'local';
+  }
+
+  function getOrCreateSession(clientId = activeClientId) {
+    const id = normalizeClientId(clientId);
+    let sess = clientSessions.get(id);
+    if (sess) return sess;
+    if (clientSessions.size >= MAX_CLIENT_SESSIONS) {
+      for (const key of clientSessions.keys()) {
+        if (key !== 'local') {
+          clientSessions.delete(key);
+          break;
+        }
+      }
+    }
+    sess = { unlocked: false, lastActivityAt: 0, failedAttempts: 0, lockoutUntil: 0 };
+    clientSessions.set(id, sess);
+    return sess;
+  }
 
   function resetOwnerSessionMemory() {
-    ownerUnlocked = false;
-    lastOwnerActivityAt = 0;
+    clientSessions.clear();
+  }
+
+  function emitStateChange(reason = 'mutation') {
+    stateRev += 1;
+    const event = { rev: stateRev, reason: String(reason || 'mutation'), at: Date.now() };
+    for (const listener of stateListeners) {
+      try {
+        listener(event);
+      } catch {
+        // Isolate listener failures
+      }
+    }
+    return stateRev;
+  }
+
+  function runAsClient(clientId, fn) {
+    const prev = activeClientId;
+    activeClientId = normalizeClientId(clientId);
+    try {
+      const result = fn();
+      if (result && typeof result.then === 'function') {
+        throw new Error('runAsClient only supports synchronous functions');
+      }
+      return result;
+    } finally {
+      activeClientId = prev;
+    }
   }
 
   function open() {
@@ -662,100 +710,105 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
     return DEFAULT_OWNER_AUTO_LOCK_MINUTES;
   }
 
-  function isOwnerUnlocked(nowMs = Date.now()) {
+  function isOwnerUnlocked(nowMs = Date.now(), clientId = activeClientId) {
     if (!isOwnerPinSet()) return true;
-    if (!ownerUnlocked) return false;
+    const sess = clientSessions.get(normalizeClientId(clientId));
+    if (!sess || !sess.unlocked) return false;
     const autoLockMinutes = getOwnerAutoLockMinutes();
-    if (autoLockMinutes > 0 && nowMs - lastOwnerActivityAt >= autoLockMinutes * 60_000) {
-      ownerUnlocked = false;
+    if (autoLockMinutes > 0 && nowMs - sess.lastActivityAt >= autoLockMinutes * 60_000) {
+      sess.unlocked = false;
       return false;
     }
     return true;
   }
 
-  function touchOwnerActivity(nowMs = Date.now()) {
-    if (ownerUnlocked) {
-      lastOwnerActivityAt = nowMs;
+  function touchOwnerActivity(nowMs = Date.now(), clientId = activeClientId) {
+    const sess = clientSessions.get(normalizeClientId(clientId));
+    if (sess && sess.unlocked) {
+      sess.lastActivityAt = nowMs;
     }
   }
 
-  function getOwnerAuthStatus(nowMs = Date.now()) {
+  function getOwnerAuthStatus(nowMs = Date.now(), clientId = activeClientId) {
     const hasPin = isOwnerPinSet();
-    const unlocked = isOwnerUnlocked(nowMs);
+    const unlocked = isOwnerUnlocked(nowMs, clientId);
     const autoLockMinutes = getOwnerAutoLockMinutes();
+    const sess = clientSessions.get(normalizeClientId(clientId));
     const lockoutRemainingSec =
-      pinLockoutUntil > nowMs ? Math.ceil((pinLockoutUntil - nowMs) / 1000) : 0;
+      sess && sess.lockoutUntil > nowMs ? Math.ceil((sess.lockoutUntil - nowMs) / 1000) : 0;
     return { hasPin, unlocked, autoLockMinutes, lockoutRemainingSec };
   }
 
-  function ownerLockedFailure(nowMs = Date.now()) {
+  function ownerLockedFailure(nowMs = Date.now(), clientId = activeClientId) {
     return {
       ok: false,
       errorCode: 'OWNER_LOCKED',
       message: 'Owner PIN required',
-      ownerAuth: getOwnerAuthStatus(nowMs),
-      state: getAllState(),
+      ownerAuth: getOwnerAuthStatus(nowMs, clientId),
+      state: getAllState(clientId),
     };
   }
 
-  function throwIfOwnerLocked() {
-    if (!isOwnerUnlocked()) {
+  function throwIfOwnerLocked(clientId = activeClientId) {
+    if (!isOwnerUnlocked(Date.now(), clientId)) {
       const err = new Error('OWNER_LOCKED: Owner PIN required');
       err.code = 'OWNER_LOCKED';
       throw err;
     }
   }
 
-  function verifyCurrentPinWithLockout(pin, nowMs = Date.now()) {
-    if (pinLockoutUntil > nowMs) {
+  function verifyCurrentPinWithLockout(pin, nowMs = Date.now(), clientId = activeClientId) {
+    const sess = getOrCreateSession(clientId);
+    if (sess.lockoutUntil > nowMs) {
       return {
         ok: false,
         errorCode: 'PIN_LOCKED_OUT',
         message: 'Too many attempts. Please wait.',
-        retryAfterSec: Math.ceil((pinLockoutUntil - nowMs) / 1000),
-        ownerAuth: getOwnerAuthStatus(nowMs),
+        retryAfterSec: Math.ceil((sess.lockoutUntil - nowMs) / 1000),
+        ownerAuth: getOwnerAuthStatus(nowMs, clientId),
       };
     }
     const database = getDb();
     const salt = getSettingRaw(database, RESERVED_OWNER_PIN_SALT, '');
     const hash = getSettingRaw(database, RESERVED_OWNER_PIN_HASH, '');
     if (!verifyPinHash(typeof pin === 'string' ? pin : '', salt, hash)) {
-      failedPinAttempts += 1;
-      if (failedPinAttempts >= MAX_PIN_ATTEMPTS) {
-        pinLockoutUntil = nowMs + PIN_LOCKOUT_MS;
-        failedPinAttempts = 0;
+      sess.failedAttempts += 1;
+      if (sess.failedAttempts >= MAX_PIN_ATTEMPTS) {
+        sess.lockoutUntil = nowMs + PIN_LOCKOUT_MS;
+        sess.failedAttempts = 0;
         return {
           ok: false,
           errorCode: 'PIN_LOCKED_OUT',
           message: 'Too many attempts. Please wait.',
           retryAfterSec: Math.ceil(PIN_LOCKOUT_MS / 1000),
-          ownerAuth: getOwnerAuthStatus(nowMs),
+          ownerAuth: getOwnerAuthStatus(nowMs, clientId),
         };
       }
       return {
         ok: false,
         errorCode: 'INVALID_PIN',
         message: 'Incorrect PIN',
-        attemptsRemaining: MAX_PIN_ATTEMPTS - failedPinAttempts,
-        ownerAuth: getOwnerAuthStatus(nowMs),
+        attemptsRemaining: MAX_PIN_ATTEMPTS - sess.failedAttempts,
+        ownerAuth: getOwnerAuthStatus(nowMs, clientId),
       };
     }
-    failedPinAttempts = 0;
-    pinLockoutUntil = 0;
+    sess.failedAttempts = 0;
+    sess.lockoutUntil = 0;
     return { ok: true };
   }
 
-  function setOwnerPin({ newPin, currentPin = '' } = {}, nowMs = Date.now()) {
+  function setOwnerPin({ newPin, currentPin = '' } = {}, nowMs = Date.now(), clientId = activeClientId) {
+    const id = normalizeClientId(clientId);
     if (!isValidPinFormat(newPin)) {
       return {
         ok: false,
         errorCode: 'INVALID_PIN_FORMAT',
         message: 'PIN must be 4 to 6 digits',
-        ownerAuth: getOwnerAuthStatus(nowMs),
+        ownerAuth: getOwnerAuthStatus(nowMs, id),
       };
     }
     if (isOwnerPinSet()) {
-      const check = verifyCurrentPinWithLockout(currentPin, nowMs);
+      const check = verifyCurrentPinWithLockout(currentPin, nowMs, id);
       if (!check.ok) {
         return {
           ...check,
@@ -772,34 +825,50 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
       }
       markInitialized(db);
     });
-    failedPinAttempts = 0;
-    pinLockoutUntil = 0;
-    ownerUnlocked = true;
-    lastOwnerActivityAt = nowMs;
-    return { ok: true, ownerAuth: getOwnerAuthStatus(nowMs) };
+    for (const [key, otherSess] of clientSessions.entries()) {
+      if (key !== id) {
+        otherSess.unlocked = false;
+        otherSess.lastActivityAt = 0;
+      }
+    }
+    const callerSess = getOrCreateSession(id);
+    callerSess.failedAttempts = 0;
+    callerSess.lockoutUntil = 0;
+    callerSess.unlocked = true;
+    callerSess.lastActivityAt = nowMs;
+    emitStateChange('auth');
+    return { ok: true, ownerAuth: getOwnerAuthStatus(nowMs, id) };
   }
 
-  function unlockOwnerSession(pin, nowMs = Date.now()) {
+  function unlockOwnerSession(pin, nowMs = Date.now(), clientId = activeClientId) {
+    const id = normalizeClientId(clientId);
     if (!isOwnerPinSet()) {
-      return { ok: true, ownerAuth: getOwnerAuthStatus(nowMs) };
+      return { ok: true, ownerAuth: getOwnerAuthStatus(nowMs, id) };
     }
-    const check = verifyCurrentPinWithLockout(pin, nowMs);
+    const check = verifyCurrentPinWithLockout(pin, nowMs, id);
     if (!check.ok) return check;
-    ownerUnlocked = true;
-    lastOwnerActivityAt = nowMs;
-    return { ok: true, ownerAuth: getOwnerAuthStatus(nowMs) };
+    const sess = getOrCreateSession(id);
+    sess.unlocked = true;
+    sess.lastActivityAt = nowMs;
+    return { ok: true, ownerAuth: getOwnerAuthStatus(nowMs, id) };
   }
 
-  function lockOwnerSession(nowMs = Date.now()) {
-    resetOwnerSessionMemory();
-    return { ok: true, ownerAuth: getOwnerAuthStatus(nowMs) };
-  }
-
-  function disableOwnerPin(currentPin, nowMs = Date.now()) {
-    if (!isOwnerPinSet()) {
-      return { ok: true, ownerAuth: getOwnerAuthStatus(nowMs) };
+  function lockOwnerSession(nowMs = Date.now(), clientId = activeClientId) {
+    const id = normalizeClientId(clientId);
+    const sess = clientSessions.get(id);
+    if (sess) {
+      sess.unlocked = false;
+      sess.lastActivityAt = 0;
     }
-    const check = verifyCurrentPinWithLockout(currentPin, nowMs);
+    return { ok: true, ownerAuth: getOwnerAuthStatus(nowMs, id) };
+  }
+
+  function disableOwnerPin(currentPin, nowMs = Date.now(), clientId = activeClientId) {
+    const id = normalizeClientId(clientId);
+    if (!isOwnerPinSet()) {
+      return { ok: true, ownerAuth: getOwnerAuthStatus(nowMs, id) };
+    }
+    const check = verifyCurrentPinWithLockout(currentPin, nowMs, id);
     if (!check.ok) return check;
     withTransaction(getDb(), () => {
       db.prepare('DELETE FROM settings WHERE key IN (?, ?)').run(
@@ -808,19 +877,19 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
       );
       markInitialized(db);
     });
-    failedPinAttempts = 0;
-    pinLockoutUntil = 0;
     resetOwnerSessionMemory();
-    return { ok: true, ownerAuth: getOwnerAuthStatus(nowMs) };
+    emitStateChange('auth');
+    return { ok: true, ownerAuth: getOwnerAuthStatus(nowMs, id) };
   }
 
-  function setOwnerAutoLockMinutes(minutes, nowMs = Date.now()) {
-    if (!isOwnerUnlocked(nowMs)) {
+  function setOwnerAutoLockMinutes(minutes, nowMs = Date.now(), clientId = activeClientId) {
+    const id = normalizeClientId(clientId);
+    if (!isOwnerUnlocked(nowMs, id)) {
       return {
         ok: false,
         errorCode: 'OWNER_LOCKED',
         message: 'Owner PIN required',
-        ownerAuth: getOwnerAuthStatus(nowMs),
+        ownerAuth: getOwnerAuthStatus(nowMs, id),
       };
     }
     if (typeof minutes !== 'number' || !Number.isInteger(minutes) || !(minutes === 0 || (minutes >= 1 && minutes <= 120))) {
@@ -828,15 +897,16 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
         ok: false,
         errorCode: 'INVALID_VALUE',
         message: 'Invalid auto-lock duration',
-        ownerAuth: getOwnerAuthStatus(nowMs),
+        ownerAuth: getOwnerAuthStatus(nowMs, id),
       };
     }
     withTransaction(getDb(), () => {
       setSettingRaw(db, RESERVED_OWNER_AUTO_LOCK_MIN, minutes);
       markInitialized(db);
     });
-    touchOwnerActivity(nowMs);
-    return { ok: true, ownerAuth: getOwnerAuthStatus(nowMs) };
+    touchOwnerActivity(nowMs, id);
+    emitStateChange('auth');
+    return { ok: true, ownerAuth: getOwnerAuthStatus(nowMs, id) };
   }
 
   function seedIfEligible() {
@@ -1020,6 +1090,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
     if (!Array.isArray(items)) throw new TypeError('Products payload must be an array');
     withTransaction(getDb(), () => saveProductsInternal(items));
     touchOwnerActivity();
+    emitStateChange('products');
     return listProducts();
   }
 
@@ -1053,6 +1124,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
       markInitialized(db);
     });
     touchOwnerActivity();
+    emitStateChange('products');
     const row = getDb().prepare('SELECT * FROM products WHERE id = ?').get(id);
     return row ? mapProductRow(row) : null;
   }
@@ -1065,6 +1137,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
       return db.prepare('DELETE FROM products WHERE id = ?').run(cleanId);
     });
     touchOwnerActivity();
+    if (info.changes > 0) emitStateChange('products');
     return { deleted: info.changes > 0 };
   }
 
@@ -1173,6 +1246,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
     });
 
     touchOwnerActivity();
+    emitStateChange('products');
     const row = getDb().prepare('SELECT * FROM products WHERE id = ?').get(id);
     return {
       ok: true,
@@ -1191,6 +1265,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
       return delInfo;
     });
     touchOwnerActivity();
+    if (info.changes > 0) emitStateChange('products');
     return {
       ok: true,
       deleted: info.changes > 0,
@@ -1256,6 +1331,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
       };
     }
     touchOwnerActivity();
+    emitStateChange('batches');
     return {
       ok: true,
       batch: insertedRow ? mapBatchRow(insertedRow) : null,
@@ -1318,6 +1394,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
       };
     }
     touchOwnerActivity();
+    emitStateChange('batches');
     return {
       ok: true,
       deleted: newQty === 0,
@@ -1383,6 +1460,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
       return { ok: false, ...failure, state: getAllState() };
     }
     touchOwnerActivity();
+    emitStateChange('products');
     return { ok: true, stock: newStock, state: getAllState() };
   }
 
@@ -1405,6 +1483,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
     if (!Array.isArray(items)) throw new TypeError('Batches payload must be an array');
     withTransaction(getDb(), () => saveBatchesInternal(items));
     touchOwnerActivity();
+    emitStateChange('batches');
     return listBatches();
   }
 
@@ -1438,6 +1517,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
     if (!Array.isArray(items)) throw new TypeError('Provider mappings payload must be an array');
     withTransaction(getDb(), () => saveProviderMappingsInternal(items));
     touchOwnerActivity();
+    emitStateChange('mappings');
     return listProviderMappings();
   }
 
@@ -1491,6 +1571,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
       markInitialized(db);
     });
 
+    emitStateChange('history');
     const scanHistory = listScanHistory();
     return { ok: true, scanHistory, state: getAllState() };
   }
@@ -1532,6 +1613,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
       deleteMissingIds(db, 'scan_history', keepIds);
       markInitialized(db);
     });
+    emitStateChange('history');
     return listScanHistory();
   }
 
@@ -1855,6 +1937,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
       throw err;
     }
 
+    emitStateChange('sale');
     return {
       ok: true,
       sale: listSales(1)[0] || null,
@@ -1960,18 +2043,22 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
           };
         }
       }
+      let wroteSafe = false;
       withTransaction(getDb(), () => {
         for (const [key, value] of Object.entries(settings)) {
           if (EMPLOYEE_SAFE_SETTINGS.has(key)) {
             setSettingRaw(db, key, value);
+            wroteSafe = true;
           }
         }
         markInitialized(db);
       });
+      if (wroteSafe) emitStateChange('settings');
       return getSettings();
     }
     withTransaction(getDb(), () => saveSettingsInternal(settings));
     touchOwnerActivity();
+    emitStateChange('settings');
     return getSettings();
   }
 
@@ -1986,6 +2073,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
       markInitialized(db);
     });
     touchOwnerActivity();
+    emitStateChange('bulk');
     return { ok: true, state: getAllState() };
   }
 
@@ -2006,6 +2094,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
       markInitialized(db);
     });
     touchOwnerActivity();
+    emitStateChange('bulk');
     return { ok: true, state: getAllState() };
   }
 
@@ -2039,6 +2128,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
       markInitialized(db);
     });
     touchOwnerActivity();
+    emitStateChange('bulk');
 
     return { ok: true, state: getAllState() };
   }
@@ -2052,6 +2142,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
       setSettingRaw(db, RESERVED_IS_DEMO, Boolean(isDemoData));
       markInitialized(db);
     });
+    emitStateChange('bulk');
     return Boolean(isDemoData);
   }
 
@@ -2314,6 +2405,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
     });
 
     touchOwnerActivity();
+    emitStateChange('bulk');
     return {
       ok: true,
       newCount,
@@ -2699,6 +2791,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
     if (!bypassAuth) {
       touchOwnerActivity();
     }
+    emitStateChange('prune');
 
     return {
       ok: true,
@@ -2713,7 +2806,7 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
     };
   }
 
-  function getAllState() {
+  function getAllState(clientId = activeClientId) {
     return {
       products: listProducts(),
       batches: listActiveBatches(),
@@ -2721,7 +2814,8 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
       scanHistory: listScanHistory(),
       settings: getSettings(),
       isDemoData: getDemoFlag(),
-      ownerAuth: getOwnerAuthStatus(),
+      ownerAuth: getOwnerAuthStatus(Date.now(), clientId),
+      stateRev,
     };
   }
 
@@ -2731,6 +2825,13 @@ export function createDatabaseController({ dbPath, isPackaged = true }) {
     getDb,
     close,
     getAllState,
+    runAsClient,
+    getStateRev: () => stateRev,
+    onStateChange: (listener) => {
+      if (typeof listener === 'function') stateListeners.add(listener);
+      return () => stateListeners.delete(listener);
+    },
+    notifyStateChange: (reason = 'external') => emitStateChange(reason),
     isOwnerPinSet,
     isOwnerUnlocked,
     touchOwnerActivity,
