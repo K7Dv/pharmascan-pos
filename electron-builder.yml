@@ -4,9 +4,11 @@ copyright: Copyright © 2026 PharmaScan POS
 directories:
   output: release
   buildResources: build
+asar: true
 files:
   - out/**/*
   - package.json
+  - build/icon.ico
 win:
   target:
     - target: nsis
